@@ -1,0 +1,247 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import * as React from 'react'
+import { bundledExamplesDir } from '../../src/core/index.ts'
+
+const BUNDLE = join(__dirname, '..', '..', 'client', 'genui.js')
+
+function loadPanel(): (props?: Record<string, unknown>) => React.ReactElement {
+  const code = readFileSync(BUNDLE, 'utf8')
+  let entry: { id: string; factory: (req: (name: string) => unknown) => Record<string, unknown> } | undefined
+  const fakeWindow = { __ModuleLoader__: { load: (loaded: typeof entry) => { entry = loaded } } }
+  new Function('window', code)(fakeWindow)
+  const mod = entry!.factory((name) => {
+    if (name === 'react') return React
+    throw new Error(`unexpected require(${name})`)
+  })
+  let mainPanel: ((props?: Record<string, unknown>) => React.ReactElement) | undefined
+  const ctx = {
+    slots: {
+      inject: (_slot: string, fn: () => unknown) => { fn(); return () => undefined },
+      register: (options: Record<string, unknown>, component: (props?: Record<string, unknown>) => React.ReactElement) => {
+        if (options.name === 'main') mainPanel = component
+        return () => undefined
+      },
+    },
+    effect: (fn: () => unknown) => { fn(); return () => undefined },
+  }
+  ;(mod.apply as (ctx: unknown) => void)(ctx)
+  return mainPanel!
+}
+
+const EXAMPLES = {
+  plotter: JSON.parse(readFileSync(join(bundledExamplesDir(), 'harmonic-oscillator.genui.json'), 'utf8')) as Record<string, unknown>,
+  quiz: JSON.parse(readFileSync(join(bundledExamplesDir(), 'linear-algebra-quiz.genui.json'), 'utf8')) as Record<string, unknown>,
+  walkthrough: JSON.parse(readFileSync(join(bundledExamplesDir(), 'cauchy-schwarz.genui.json'), 'utf8')) as Record<string, unknown>,
+  flashcards: JSON.parse(readFileSync(join(bundledExamplesDir(), 'probability-deck.genui.json'), 'utf8')) as Record<string, unknown>,
+}
+
+const WIDGET_MAP: Record<string, Record<string, unknown>> = {
+  'harmonic-oscillator.genui.json': EXAMPLES.plotter,
+  'linear-algebra-quiz.genui.json': EXAMPLES.quiz,
+  'cauchy-schwarz.genui.json': EXAMPLES.walkthrough,
+  'probability-deck.genui.json': EXAMPLES.flashcards,
+}
+
+function installFetchMock() {
+  const calls: Array<{ url: string; method: string; body?: unknown }> = []
+  const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+    const url = String(input)
+    const parsed = new URL(url, 'http://127.0.0.1')
+    const method = init?.method ?? 'GET'
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    calls.push({ url: parsed.pathname, method, body })
+
+    if (parsed.pathname === '/api/genui/workspaces') {
+      return new Response(JSON.stringify({ workspaces: [{ id: 'ws1', path: '/tmp/genui-demo' }] }), { status: 200 })
+    }
+    if (parsed.pathname === '/api/genui/examples') {
+      return new Response(JSON.stringify({
+        examples: [{ id: 'harmonic-oscillator', kind: 'plotter', title: '阻尼简谐振动参数实验台' }],
+      }), { status: 200 })
+    }
+    if (parsed.pathname === '/api/genui/skills') {
+      return new Response(JSON.stringify({
+        skills: [{
+          name: 'interactive-explainer',
+          description: 'Turn static explanations into safe declarative GenUI widgets.',
+          whenToUse: 'Math formulas, proofs, quizzes, flashcards',
+          provider: 'genui-bundled',
+        }],
+      }), { status: 200 })
+    }
+    if (parsed.pathname === '/api/genui/widgets') {
+      return new Response(JSON.stringify({
+        total: 4,
+        widgets: [
+          { path: 'harmonic-oscillator.genui.json', valid: true, id: 'harmonic-oscillator', kind: 'plotter', title: '阻尼简谐振动参数实验台', itemCount: 3, progressSummary: '未记录', sizeBytes: 1200, errorCount: 0 },
+          { path: 'linear-algebra-quiz.genui.json', valid: true, id: 'linear-algebra-quiz', kind: 'quiz', title: '特征值与正交矩阵概念自测', itemCount: 3, progressSummary: '未作答', sizeBytes: 1400, errorCount: 0 },
+          { path: 'cauchy-schwarz.genui.json', valid: true, id: 'cauchy-schwarz', kind: 'walkthrough', title: '柯西-施瓦茨不等式（内积空间版）分步证明', itemCount: 4, progressSummary: '已展开 1/4 步', sizeBytes: 1600, errorCount: 0 },
+          { path: 'probability-deck.genui.json', valid: true, id: 'probability-deck', kind: 'flashcards', title: '概率论核心定理速记卡组', itemCount: 4, progressSummary: '未记录', sizeBytes: 1300, errorCount: 0 },
+        ],
+      }), { status: 200 })
+    }
+    if (parsed.pathname === '/api/genui/widget') {
+      const p = parsed.searchParams.get('path') ?? ''
+      const widget = WIDGET_MAP[p]
+      return new Response(JSON.stringify({ path: p, valid: true, widget }), { status: 200 })
+    }
+    if (parsed.pathname === '/api/genui/progress') {
+      const b = body as Record<string, unknown>
+      const p = String(b.path ?? '')
+      const base = WIDGET_MAP[p] ?? {}
+      const updated = Object.assign({}, base, {
+        progress: p.includes('flashcards') || p.includes('probability')
+          ? { kind: 'flashcards', attempts: 1, ratings: { c1: { rating: 'good', reviews: 1, streak: 1, nextIntervalDays: 1 } }, summary: { total: 4, reviewed: 1, mastered: 1, dueAgain: 0 } }
+          : p.includes('quiz')
+            ? { kind: 'quiz', attempts: 1, score: 7, maxScore: 7, percent: 100, passed: true, answers: b.answers ?? {}, results: { q1: true, q2: true, q3: true } }
+            : { kind: 'plotter', attempts: 1, sliderValues: b.sliderValues ?? {} },
+      })
+      return new Response(JSON.stringify({ path: p, widget: updated, progressSummary: '已保存' }), { status: 200 })
+    }
+    if (parsed.pathname === '/api/genui/export') {
+      const b = body as { path: string }
+      return new Response(JSON.stringify({
+        source: b.path,
+        output: b.path.replace('.genui.json', '.html'),
+        sizeBytes: 12345,
+        selfContained: true,
+        evalFree: true,
+      }), { status: 200 })
+    }
+    if (parsed.pathname === '/api/genui/validate') {
+      return new Response(JSON.stringify({ valid: true, kind: 'quiz', title: 'Inline Quiz', itemCount: 1, errors: [], warnings: [] }), { status: 200 })
+    }
+    return new Response(JSON.stringify({ error: `unhandled ${parsed.pathname}` }), { status: 404 })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return { fetchMock, calls }
+}
+
+describe('GenUI 3-tab React panel interactions', () => {
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  it('renders live plotter SVG, updates curve path on slider drag, and saves slider progress', async () => {
+    const { calls } = installFetchMock()
+    const Panel = loadPanel()
+    const { container } = render(React.createElement(Panel))
+
+    await waitFor(() => expect(screen.getByRole('img', { name: /阻尼简谐振动参数实验台/ })).toBeTruthy())
+    const pathEl = container.querySelector('[data-curve-id="displacement"] path')
+    expect(pathEl).not.toBeNull()
+    const beforeD = pathEl!.getAttribute('d')
+
+    const gammaSlider = screen.getByLabelText(/阻尼系数 \(gamma\)/)
+    fireEvent.change(gammaSlider, { target: { value: '0.6' } })
+    expect(screen.getByTestId('slider-val-gamma').textContent).toContain('0.6')
+
+    const afterD = container.querySelector('[data-curve-id="displacement"] path')!.getAttribute('d')
+    expect(afterD).not.toBe(beforeD)
+
+    fireEvent.click(screen.getByRole('button', { name: '保存参数' }))
+    await waitFor(() => expect(calls.some(c => c.url === '/api/genui/progress')).toBe(true))
+  })
+
+  it('answers a quiz widget with instant feedback and saves score via /api/genui/progress', async () => {
+    const { calls } = installFetchMock()
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+
+    await waitFor(() => expect(screen.getByText('特征值与正交矩阵概念自测')).toBeTruthy())
+    fireEvent.click(screen.getByText('特征值与正交矩阵概念自测'))
+    await waitFor(() => expect(screen.getByText(/对于任意实对称矩阵 A/)).toBeTruthy())
+
+    fireEvent.click(screen.getByLabelText(/B\. 所有特征值均为实数/))
+    fireEvent.click(screen.getByLabelText(/A\. det\(Q\)/))
+    fireEvent.click(screen.getByLabelText(/B\. Q 保持向量欧氏范数不变/))
+    fireEvent.click(screen.getByLabelText(/D\. Q 的逆矩阵等于其转置矩阵/))
+    fireEvent.change(screen.getByLabelText('简答题 3'), { target: { value: '-2' } })
+
+    fireEvent.click(screen.getByRole('button', { name: '提交判分并保存' }))
+    await waitFor(() => expect(screen.getByText(/7 \/ 7/)).toBeTruthy())
+    expect(calls.some(c => c.url === '/api/genui/progress')).toBe(true)
+  })
+
+  it('reveals derivation walkthrough steps and flips/rates flashcards', async () => {
+    const { calls } = installFetchMock()
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+
+    await waitFor(() => expect(screen.getByText(/柯西-施瓦茨不等式/)).toBeTruthy())
+    fireEvent.click(screen.getByText(/柯西-施瓦茨不等式/))
+    await waitFor(() => expect(screen.getByText(/步骤 1：单独处理退化情形/)).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: /展开下一步/ }))
+    await waitFor(() => expect(screen.getByText(/步骤 2：构造非负辅助函数/)).toBeTruthy())
+
+    fireEvent.click(screen.getByText('概率论核心定理速记卡组'))
+    await waitFor(() => expect(screen.getByText(/贝叶斯公式/)).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '翻转卡片' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: '掌握 (good)' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '掌握 (good)' }))
+    await waitFor(() => expect(calls.some(c => c.url === '/api/genui/progress' && (c.body as { rating?: string })?.rating === 'good')).toBe(true))
+  })
+
+  it('exports offline HTML, validates JSON on tab 2, and displays bundled skills on tab 3', async () => {
+    const { calls } = installFetchMock()
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+
+    await waitFor(() => expect(screen.getByRole('tab', { name: '导出与校验' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('tab', { name: '导出与校验' }))
+    await waitFor(() => expect(screen.getByText('工作区教具清单与一键离线导出')).toBeTruthy())
+
+    const exportBtns = screen.getAllByRole('button', { name: '导出离线 HTML' })
+    fireEvent.click(exportBtns[0]!)
+    await waitFor(() => expect(screen.getByText(/已导出离线交互讲义/)).toBeTruthy())
+    expect(calls.some(c => c.url === '/api/genui/export')).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('待校验的 GenUI JSON'), { target: { value: '{"id":"demo"}' } })
+    fireEvent.click(screen.getByRole('button', { name: '运行 Schema 校验' }))
+    await waitFor(() => expect(screen.getByText(/校验通过：quiz/)).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('tab', { name: '技能' }))
+    await waitFor(() => expect(screen.getByText('interactive-explainer')).toBeTruthy())
+  })
+
+  it('filters workspace widgets by kind chips and resets plotter slider to default', async () => {
+    installFetchMock()
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+
+    await waitFor(() => expect(screen.getByTestId('slider-val-gamma')).toBeTruthy())
+    const gammaSlider = screen.getByLabelText(/阻尼系数 \(gamma\)/)
+    fireEvent.change(gammaSlider, { target: { value: '0.65' } })
+    expect(screen.getByTestId('slider-val-gamma').textContent).toContain('0.65')
+    fireEvent.click(screen.getByRole('button', { name: '重置默认' }))
+    expect(screen.getByTestId('slider-val-gamma').textContent).toContain('0.2')
+
+    fireEvent.click(screen.getByRole('button', { name: '测验' }))
+    expect(screen.getByText('特征值与正交矩阵概念自测')).toBeTruthy()
+    expect(screen.queryByText('概率论核心定理速记卡组')).toBeNull()
+  })
+
+  it('toggles hints in quiz and checkpoints in walkthrough without crashing', async () => {
+    installFetchMock()
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+
+    await waitFor(() => expect(screen.getByText('特征值与正交矩阵概念自测')).toBeTruthy())
+    fireEvent.click(screen.getByText('特征值与正交矩阵概念自测'))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: '查看提示' }).length).toBeGreaterThan(0))
+    fireEvent.click(screen.getAllByRole('button', { name: '查看提示' })[0]!)
+    expect(screen.getByText(/零矩阵或负定矩阵/)).toBeTruthy()
+
+    fireEvent.click(screen.getByText(/柯西-施瓦茨不等式/))
+    await waitFor(() => expect(screen.getByRole('button', { name: '全部展开' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '全部展开' }))
+    await waitFor(() => expect(screen.getByText(/结论：/)).toBeTruthy())
+    fireEvent.click(screen.getAllByRole('button', { name: '查看自检解答' })[0]!)
+    expect(screen.getByText(/实内积满足对称性/)).toBeTruthy()
+  })
+})
