@@ -1,0 +1,14 @@
+---
+# @louisultra/dsh-genui: stable Cordis entry IDs.
+# Cordis patch-list manifest (not RFC 6902 JSON-Patch).
+- insert:
+    - id: genui
+      name: '@louisultra/dsh-genui/core'
+
+    - id: tool-genui
+      name: '@louisultra/dsh-genui/tool'
+
+    # 浏览器面板需要一个裸包名条目：宿主组合客户端插件时按 `exactPackageSpecifier(entryName)`
+    # 读取 package.json 的 `dsh.client` 字段，带 `/core` 或 `/tool` 子路径无法命中。
+    - id: genui-client
+      name: '@louisultra/dsh-genui'

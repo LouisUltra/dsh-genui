@@ -1,0 +1,7 @@
+lib/
+node_modules/
+*.tgz
+.DS_Store
+__pycache__/
+*.pyc
+.ruff_cache/
