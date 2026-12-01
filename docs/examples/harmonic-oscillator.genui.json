@@ -1,0 +1,47 @@
+{
+  "schemaVersion": "1.0",
+  "id": "harmonic-oscillator",
+  "kind": "plotter",
+  "title": "阻尼简谐振动参数实验台",
+  "description": "拖动振幅 A、阻尼系数 gamma、角频率 omega 与初相位 phi，观察位移曲线与指数包络线的实时变化。",
+  "subject": "大学物理",
+  "tags": ["力学", "微分方程", "振动"],
+  "xLabel": "时间 t (s)",
+  "yLabel": "位移 x(t) (m)",
+  "xDomain": [0, 12],
+  "yDomain": [-2.6, 2.6],
+  "samples": 240,
+  "showGrid": true,
+  "sliders": [
+    { "name": "A", "label": "初始振幅", "min": 0.4, "max": 2.2, "step": 0.1, "value": 1.8, "unit": "m" },
+    { "name": "gamma", "label": "阻尼系数", "min": 0, "max": 0.8, "step": 0.05, "value": 0.2, "unit": "s^-1" },
+    { "name": "omega", "label": "角频率", "min": 0.5, "max": 5, "step": 0.25, "value": 2.5, "unit": "rad/s" },
+    { "name": "phi", "label": "初相位", "min": -3.14, "max": 3.14, "step": 0.15, "value": 0, "unit": "rad" }
+  ],
+  "curves": [
+    {
+      "id": "displacement",
+      "label": "阻尼位移 x(t)",
+      "expression": "A*exp(-gamma*x)*cos(omega*x + phi)",
+      "color": "#0072B2",
+      "dashed": false
+    },
+    {
+      "id": "envelope-pos",
+      "label": "上包络线 +A·e^(-γt)",
+      "expression": "A*exp(-gamma*x)",
+      "color": "#D55E00",
+      "dashed": true
+    },
+    {
+      "id": "envelope-neg",
+      "label": "下包络线 -A·e^(-γt)",
+      "expression": "-A*exp(-gamma*x)",
+      "color": "#009E73",
+      "dashed": true
+    }
+  ],
+  "annotations": [
+    { "x": 5, "label": "衰减参考点 t=5s" }
+  ]
+}

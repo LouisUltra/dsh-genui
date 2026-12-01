@@ -1,0 +1,1826 @@
+window.__ModuleLoader__.load({
+  id: '@louisultra/dsh-genui',
+  factory: (platformRequire) => {
+    const module = { exports: {} }
+    const exports = module.exports
+    const react = platformRequire('react')
+    const h = react.createElement
+    const useState = react.useState
+    const useEffect = react.useEffect
+    const useMemo = react.useMemo
+    const useCallback = react.useCallback
+
+    const PANEL_ID = 'genui'
+
+    // =========================================================================
+    // Pure-JS recursive-descent safe mathematical expression parser & evaluator
+    // Mirrors src/core/expr.ts without dynamic code execution.
+    // =========================================================================
+    const MATH_CONSTS = new Map([
+      ['pi', Math.PI],
+      ['e', Math.E],
+      ['tau', Math.PI * 2],
+    ])
+
+    const MATH_FUNCS = new Map([
+      ['sin', [1, Math.sin]],
+      ['cos', [1, Math.cos]],
+      ['tan', [1, Math.tan]],
+      ['asin', [1, Math.asin]],
+      ['acos', [1, Math.acos]],
+      ['atan', [1, Math.atan]],
+      ['sinh', [1, Math.sinh]],
+      ['cosh', [1, Math.cosh]],
+      ['tanh', [1, Math.tanh]],
+      ['exp', [1, Math.exp]],
+      ['log', [1, Math.log]],
+      ['ln', [1, Math.log]],
+      ['log10', [1, Math.log10]],
+      ['sqrt', [1, Math.sqrt]],
+      ['abs', [1, Math.abs]],
+      ['floor', [1, Math.floor]],
+      ['ceil', [1, Math.ceil]],
+      ['round', [1, Math.round]],
+      ['sign', [1, Math.sign]],
+      ['min', [2, Math.min]],
+      ['max', [2, Math.max]],
+      ['pow', [2, Math.pow]],
+      ['atan2', [2, Math.atan2]],
+    ])
+
+    function compileMathExpr(source) {
+      if (typeof source !== 'string' || source.length === 0 || source.length > 256) return null
+      const tokens = []
+      let i = 0
+      while (i < source.length) {
+        const ch = source[i]
+        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+          i += 1
+          continue
+        }
+        if (tokens.length >= 128) return null
+        if ((ch >= '0' && ch <= '9') || ch === '.') {
+          const start = i
+          let digits = false
+          while (i < source.length && source[i] >= '0' && source[i] <= '9') {
+            digits = true
+            i += 1
+          }
+          if (i < source.length && source[i] === '.') {
+            i += 1
+            while (i < source.length && source[i] >= '0' && source[i] <= '9') {
+              digits = true
+              i += 1
+            }
+          }
+          if (!digits) return null
+          if (i < source.length && (source[i] === 'e' || source[i] === 'E')) {
+            i += 1
+            if (i < source.length && (source[i] === '+' || source[i] === '-')) i += 1
+            let expDigits = false
+            while (i < source.length && source[i] >= '0' && source[i] <= '9') {
+              expDigits = true
+              i += 1
+            }
+            if (!expDigits) return null
+          }
+          const value = Number(source.slice(start, i))
+          if (!Number.isFinite(value)) return null
+          tokens.push({ t: 'num', v: value })
+          continue
+        }
+        if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')) {
+          const start = i
+          while (i < source.length && /[A-Za-z0-9_]/.test(source[i])) i += 1
+          const name = source.slice(start, i)
+          if (name.length > 24) return null
+          tokens.push({ t: 'id', v: name })
+          continue
+        }
+        if ('+-*/^(),'.indexOf(ch) >= 0) {
+          tokens.push({ t: ch })
+          i += 1
+          continue
+        }
+        return null
+      }
+      tokens.push({ t: 'eof' })
+
+      let pos = 0
+      let nodes = 0
+      const peek = () => tokens[pos] || { t: 'eof' }
+      const consume = () => {
+        const tok = peek()
+        if (tok.t !== 'eof') pos += 1
+        return tok
+      }
+      const guard = (depth) => depth <= 24 && ++nodes <= 128
+
+      function parseAdd(depth) {
+        if (!guard(depth)) return null
+        let left = parseMul(depth + 1)
+        if (!left) return null
+        while (peek().t === '+' || peek().t === '-') {
+          const op = consume().t
+          const right = parseMul(depth + 1)
+          if (!right) return null
+          left = { k: 'bin', op, left, right }
+        }
+        return left
+      }
+
+      function parseMul(depth) {
+        if (!guard(depth)) return null
+        let left = parseUnary(depth + 1)
+        if (!left) return null
+        while (peek().t === '*' || peek().t === '/') {
+          const op = consume().t
+          const right = parseUnary(depth + 1)
+          if (!right) return null
+          left = { k: 'bin', op, left, right }
+        }
+        return left
+      }
+
+      function parseUnary(depth) {
+        if (!guard(depth)) return null
+        if (peek().t === '+' || peek().t === '-') {
+          const op = consume().t
+          const operand = parseUnary(depth + 1)
+          if (!operand) return null
+          return { k: 'un', op, operand }
+        }
+        return parsePow(depth + 1)
+      }
+
+      function parsePow(depth) {
+        if (!guard(depth)) return null
+        const left = parsePrimary(depth + 1)
+        if (!left) return null
+        if (peek().t === '^') {
+          consume()
+          const right = parseUnary(depth + 1)
+          if (!right) return null
+          return { k: 'bin', op: '^', left, right }
+        }
+        return left
+      }
+
+      function parsePrimary(depth) {
+        if (!guard(depth)) return null
+        const tok = peek()
+        if (tok.t === 'num') {
+          consume()
+          return { k: 'num', v: tok.v }
+        }
+        if (tok.t === 'id') {
+          consume()
+          if (peek().t === '(') {
+            const spec = MATH_FUNCS.get(tok.v)
+            if (!spec) return null
+            consume()
+            const args = []
+            if (peek().t !== ')') {
+              const first = parseAdd(depth + 1)
+              if (!first) return null
+              args.push(first)
+              while (peek().t === ',') {
+                consume()
+                const nextArg = parseAdd(depth + 1)
+                if (!nextArg) return null
+                args.push(nextArg)
+              }
+            }
+            if (consume().t !== ')' || args.length !== spec[0]) return null
+            return { k: 'call', fn: spec[1], args }
+          }
+          if (MATH_CONSTS.has(tok.v)) return { k: 'num', v: MATH_CONSTS.get(tok.v) }
+          if (MATH_FUNCS.has(tok.v)) return null
+          return { k: 'var', name: tok.v }
+        }
+        if (tok.t === '(') {
+          consume()
+          const inner = parseAdd(depth + 1)
+          if (!inner || consume().t !== ')') return null
+          return inner
+        }
+        return null
+      }
+
+      const ast = parseAdd(0)
+      if (!ast || peek().t !== 'eof') return null
+      return ast
+    }
+
+    function runMathAst(node, env) {
+      if (!node) return Number.NaN
+      if (node.k === 'num') return node.v
+      if (node.k === 'var') return env.has(node.name) ? env.get(node.name) : Number.NaN
+      if (node.k === 'un') {
+        const val = runMathAst(node.operand, env)
+        return node.op === '-' ? -val : val
+      }
+      if (node.k === 'bin') {
+        const l = runMathAst(node.left, env)
+        const r = runMathAst(node.right, env)
+        if (!Number.isFinite(l) || !Number.isFinite(r)) return Number.NaN
+        let out = Number.NaN
+        if (node.op === '+') out = l + r
+        else if (node.op === '-') out = l - r
+        else if (node.op === '*') out = l * r
+        else if (node.op === '/') out = r === 0 ? Number.NaN : l / r
+        else if (node.op === '^') out = Math.pow(l, r)
+        return Number.isFinite(out) ? out : Number.NaN
+      }
+      if (node.k === 'call') {
+        const evaluated = []
+        for (let i = 0; i < node.args.length; i += 1) {
+          const val = runMathAst(node.args[i], env)
+          if (!Number.isFinite(val)) return Number.NaN
+          evaluated.push(val)
+        }
+        const res = node.fn.apply(null, evaluated)
+        return Number.isFinite(res) ? res : Number.NaN
+      }
+      return Number.NaN
+    }
+
+    function computeTicks(min, max, count) {
+      const span = max - min
+      if (!Number.isFinite(span) || span <= 0) return [min]
+      const rawStep = span / Math.max(2, count)
+      const mag = Math.pow(10, Math.floor(Math.log10(rawStep)))
+      const res = rawStep / mag
+      const factor = res <= 1.5 ? 1 : res <= 3 ? 2 : res <= 7 ? 5 : 10
+      const step = factor * mag
+      const start = Math.ceil(min / step - 1e-9) * step
+      const ticks = []
+      for (let v = start; v <= max + step * 1e-6 && ticks.length < 14; v += step) {
+        ticks.push(Math.abs(v) < step * 1e-9 ? 0 : Number(v.toPrecision(8)))
+      }
+      return ticks.length > 0 ? ticks : [min, max]
+    }
+
+    function fmtTick(v) {
+      if (Math.abs(v) < 1e-9) return '0'
+      const abs = Math.abs(v)
+      if (abs >= 1e4 || abs < 1e-3) return v.toExponential(1)
+      return Number(v.toFixed(2)).toString()
+    }
+
+    // =========================================================================
+    // Styling helpers & tokens
+    // =========================================================================
+    const COLORS = {
+      bg: '#f7f9fc',
+      surface: '#ffffff',
+      subtle: '#f0f4f8',
+      border: '#d6dde6',
+      ink: '#1c2430',
+      muted: '#596574',
+      primary: '#0f4c81',
+      primaryBg: '#e6f0fa',
+      ok: '#146c3a',
+      okBg: '#e6f6ec',
+      warn: '#8a5a00',
+      warnBg: '#fff6db',
+      err: '#b42318',
+      errBg: '#feeceb',
+      purple: '#6938ef',
+      purpleBg: '#f1ebfe',
+    }
+
+    const KIND_META = {
+      plotter: { label: '函数画板', short: '函数', color: COLORS.primary, bg: COLORS.primaryBg },
+      quiz: { label: '测验卡', short: '测验', color: COLORS.ok, bg: COLORS.okBg },
+      walkthrough: { label: '推导步进', short: '推导', color: COLORS.purple, bg: COLORS.purpleBg },
+      flashcards: { label: '记忆卡', short: '记忆卡', color: COLORS.warn, bg: COLORS.warnBg },
+    }
+
+    function btnStyle(variant, disabled) {
+      const base = {
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 6,
+        padding: '6px 12px',
+        borderRadius: 7,
+        fontSize: 12.5,
+        fontWeight: 500,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        opacity: disabled ? 0.55 : 1,
+        border: `1px solid ${COLORS.border}`,
+        background: COLORS.surface,
+        color: COLORS.ink,
+        lineHeight: 1.25,
+      }
+      if (variant === 'primary') {
+        return Object.assign(base, { background: COLORS.primary, borderColor: COLORS.primary, color: '#ffffff' })
+      }
+      if (variant === 'ok') {
+        return Object.assign(base, { background: COLORS.okBg, borderColor: '#98dfb3', color: COLORS.ok })
+      }
+      if (variant === 'warn') {
+        return Object.assign(base, { background: COLORS.warnBg, borderColor: '#f1d27c', color: COLORS.warn })
+      }
+      if (variant === 'err') {
+        return Object.assign(base, { background: COLORS.errBg, borderColor: '#f7b4ae', color: COLORS.err })
+      }
+      return base
+    }
+
+    function badgeStyle(kind) {
+      const meta = KIND_META[kind] || { color: COLORS.muted, bg: COLORS.subtle }
+      return {
+        display: 'inline-block',
+        padding: '2px 8px',
+        borderRadius: 999,
+        fontSize: 11,
+        fontWeight: 600,
+        color: meta.color,
+        background: meta.bg,
+        whiteSpace: 'nowrap',
+      }
+    }
+
+    // =========================================================================
+    // Sidebar icon (clean geometric loose-leaf page + wave icon)
+    // =========================================================================
+    function GenUiIcon(props) {
+      const size = (props && props.size) || 16
+      return h('svg', {
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.5,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+      },
+        h('rect', { x: 2, y: 2, width: 12, height: 12, rx: 2.2 }),
+        h('path', { d: 'M4.5 10.2 C6 5.2, 7.6 5.2, 8.8 8.4 S10.8 10.8, 11.8 6.4' }),
+        h('circle', { cx: 11.5, cy: 11.2, r: 0.9, fill: 'currentColor' }),
+      )
+    }
+
+    // =========================================================================
+    // Widget 1: Interactive Parameter Plotter
+    // =========================================================================
+    function PlotterView(props) {
+      const widget = props.widget
+      const initialValues = useMemo(() => {
+        const next = {}
+        const sliders = Array.isArray(widget.sliders) ? widget.sliders : []
+        for (let i = 0; i < sliders.length; i += 1) {
+          const s = sliders[i]
+          const saved = widget.progress && widget.progress.sliderValues && typeof widget.progress.sliderValues[s.name] === 'number'
+            ? widget.progress.sliderValues[s.name]
+            : s.value
+          next[s.name] = Math.min(s.max, Math.max(s.min, saved))
+        }
+        return next
+      }, [widget])
+
+      const [values, setValues] = useState(initialValues)
+      const [saving, setSaving] = useState(false)
+
+      const compiledCurves = useMemo(() => {
+        return (widget.curves || []).map(c => ({ curve: c, ast: compileMathExpr(c.expression) }))
+      }, [widget.curves])
+
+      const plotGeometry = useMemo(() => {
+        const W = 640
+        const H = 300
+        const pL = 54
+        const pR = 20
+        const pT = 20
+        const pB = 38
+        const pw = W - pL - pR
+        const ph = H - pT - pB
+        const xMin = widget.xDomain[0]
+        const xMax = widget.xDomain[1]
+        const count = widget.samples || 200
+        const dx = (xMax - xMin) / (count - 1)
+
+        const env = new Map()
+        Object.keys(values).forEach(k => env.set(k, values[k]))
+
+        let gMin = Number.POSITIVE_INFINITY
+        let gMax = Number.NEGATIVE_INFINITY
+        const rawSeries = compiledCurves.map(item => {
+          const pts = []
+          for (let i = 0; i < count; i += 1) {
+            const x = i === count - 1 ? xMax : xMin + i * dx
+            env.set('x', x)
+            const y = runMathAst(item.ast, env)
+            pts.push([x, y])
+            if (Number.isFinite(y) && Math.abs(y) < 1e9) {
+              if (y < gMin) gMin = y
+              if (y > gMax) gMax = y
+            }
+          }
+          return { curve: item.curve, pts }
+        })
+
+        let yMin
+        let yMax
+        if (Array.isArray(widget.yDomain) && widget.yDomain.length === 2) {
+          yMin = widget.yDomain[0]
+          yMax = widget.yDomain[1]
+        } else if (!Number.isFinite(gMin) || !Number.isFinite(gMax)) {
+          yMin = -1
+          yMax = 1
+        } else if (Math.abs(gMax - gMin) < 1e-9) {
+          yMin = gMin - 1
+          yMax = gMax + 1
+        } else {
+          const pad = (gMax - gMin) * 0.1
+          yMin = gMin - pad
+          yMax = gMax + pad
+        }
+
+        const mx = (x) => pL + ((x - xMin) / (xMax - xMin)) * pw
+        const my = (y) => pT + (1 - (y - yMin) / (yMax - yMin)) * ph
+        const ySpan = yMax - yMin
+        const jump = Math.max(ySpan * 1.5, 1e-6)
+        const clipLo = yMin - ySpan * 2
+        const clipHi = yMax + ySpan * 2
+
+        const paths = rawSeries.map(series => {
+          const segs = []
+          let current = []
+          let prevY = null
+          for (let i = 0; i < series.pts.length; i += 1) {
+            const pt = series.pts[i]
+            const y = pt[1]
+            if (!Number.isFinite(y) || y < clipLo || y > clipHi) {
+              if (current.length > 1) segs.push(current)
+              current = []
+              prevY = null
+              continue
+            }
+            if (prevY !== null && Math.abs(y - prevY) > jump) {
+              if (current.length > 1) segs.push(current)
+              current = []
+            }
+            current.push(pt)
+            prevY = y
+          }
+          if (current.length > 1) segs.push(current)
+          const dList = segs.map(seg =>
+            seg.map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${mx(pt[0]).toFixed(2)},${my(pt[1]).toFixed(2)}`).join(' '),
+          )
+          return { curve: series.curve, dList }
+        })
+
+        return {
+          W, H, pL, pR, pT, pB, pw, ph,
+          xMin, xMax, yMin, yMax,
+          mx, my,
+          xTicks: computeTicks(xMin, xMax, 6),
+          yTicks: computeTicks(yMin, yMax, 5),
+          paths,
+        }
+      }, [widget, compiledCurves, values])
+
+      const clipId = `genui-panel-clip-${widget.id}`
+      const g = plotGeometry
+
+      const handleSave = () => {
+        setSaving(true)
+        Promise.resolve(props.onSaveProgress({ sliderValues: values }))
+          .finally(() => setSaving(false))
+      }
+
+      const handleReset = () => {
+        const defaults = {}
+        ;(widget.sliders || []).forEach(s => { defaults[s.name] = s.value })
+        setValues(defaults)
+      }
+
+      return h('div', null,
+        h('div', {
+          style: {
+            border: `1px solid ${COLORS.border}`,
+            borderRadius: 10,
+            background: COLORS.surface,
+            padding: 12,
+            marginBottom: 12,
+          },
+        },
+          h('svg', {
+            viewBox: `0 0 ${g.W} ${g.H}`,
+            role: 'img',
+            'aria-label': `${widget.title} 曲线画布`,
+            style: { width: '100%', height: 'auto', display: 'block' },
+          },
+            h('defs', null,
+              h('clipPath', { id: clipId },
+                h('rect', { x: g.pL, y: g.pT, width: g.pw, height: g.ph }),
+              ),
+            ),
+            h('rect', { x: g.pL, y: g.pT, width: g.pw, height: g.ph, fill: '#fafbfd', stroke: COLORS.border, strokeWidth: 1 }),
+            ...(widget.showGrid !== false ? g.xTicks.map((xt, idx) =>
+              h('line', { key: `xg-${idx}`, x1: g.mx(xt), y1: g.pT, x2: g.mx(xt), y2: g.pT + g.ph, stroke: '#e8edf3', strokeWidth: 1 }),
+            ) : []),
+            ...(widget.showGrid !== false ? g.yTicks.map((yt, idx) =>
+              h('line', { key: `yg-${idx}`, x1: g.pL, y1: g.my(yt), x2: g.pL + g.pw, y2: g.my(yt), stroke: '#e8edf3', strokeWidth: 1 }),
+            ) : []),
+            g.xMin < 0 && g.xMax > 0
+              ? h('line', { x1: g.mx(0), y1: g.pT, x2: g.mx(0), y2: g.pT + g.ph, stroke: '#8c959f', strokeWidth: 1.2 })
+              : null,
+            g.yMin < 0 && g.yMax > 0
+              ? h('line', { x1: g.pL, y1: g.my(0), x2: g.pL + g.pw, y2: g.my(0), stroke: '#8c959f', strokeWidth: 1.2 })
+              : null,
+            ...((widget.annotations || []).filter(a => a.x >= g.xMin && a.x <= g.xMax).map((ann, idx) =>
+              h('g', { key: `ann-${idx}` },
+                h('line', { x1: g.mx(ann.x), y1: g.pT, x2: g.mx(ann.x), y2: g.pT + g.ph, stroke: '#6e7781', strokeDasharray: '4 3', strokeWidth: 1 }),
+                h('text', { x: g.mx(ann.x) + 4, y: g.pT + 13, fontSize: 10.5, fill: '#57606a' }, ann.label),
+              ),
+            )),
+            h('g', { clipPath: `url(#${clipId})` },
+              ...g.paths.map(entry =>
+                h('g', { key: entry.curve.id, 'data-curve-id': entry.curve.id },
+                  ...entry.dList.map((d, segIdx) =>
+                    h('path', {
+                      key: `${entry.curve.id}-${segIdx}`,
+                      d,
+                      fill: 'none',
+                      stroke: entry.curve.color || '#0072B2',
+                      strokeWidth: 2.3,
+                      strokeLinejoin: 'round',
+                      strokeLinecap: 'round',
+                      strokeDasharray: entry.curve.dashed ? '6 4' : undefined,
+                    }),
+                  ),
+                ),
+              ),
+            ),
+            ...g.xTicks.map((xt, idx) =>
+              h('text', { key: `xt-${idx}`, x: g.mx(xt), y: g.pT + g.ph + 15, textAnchor: 'middle', fontSize: 10.5, fill: COLORS.muted }, fmtTick(xt)),
+            ),
+            ...g.yTicks.map((yt, idx) =>
+              h('text', { key: `yt-${idx}`, x: g.pL - 7, y: g.my(yt) + 3.5, textAnchor: 'end', fontSize: 10.5, fill: COLORS.muted }, fmtTick(yt)),
+            ),
+            h('text', { x: g.pL + g.pw / 2, y: g.H - 6, textAnchor: 'middle', fontSize: 11.5, fontWeight: 600, fill: COLORS.ink }, widget.xLabel || 'x'),
+            h('text', {
+              x: 15,
+              y: g.pT + g.ph / 2,
+              textAnchor: 'middle',
+              fontSize: 11.5,
+              fontWeight: 600,
+              fill: COLORS.ink,
+              transform: `rotate(-90 15 ${g.pT + g.ph / 2})`,
+            }, widget.yLabel || 'y'),
+          ),
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 14, marginTop: 10, fontSize: 12, color: COLORS.muted } },
+            ...(widget.curves || []).map(c =>
+              h('span', { key: c.id, style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                h('span', {
+                  style: {
+                    display: 'inline-block',
+                    width: 14,
+                    height: 0,
+                    borderTop: `2.5px ${c.dashed ? 'dashed' : 'solid'} ${c.color || '#0072B2'}`,
+                  },
+                }),
+                h('strong', { style: { color: COLORS.ink, fontWeight: 600 } }, c.label),
+                h('code', { style: { fontSize: 11, background: COLORS.subtle, padding: '1px 5px', borderRadius: 4 } }, c.expression),
+              ),
+            ),
+          ),
+        ),
+
+        (widget.sliders || []).length > 0
+          ? h('div', {
+            style: {
+              border: `1px solid ${COLORS.border}`,
+              borderRadius: 10,
+              background: COLORS.surface,
+              padding: 14,
+            },
+          },
+            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 } },
+              h('span', { style: { fontSize: 13, fontWeight: 600, color: COLORS.ink } }, '实时参数滑块'),
+              h('div', { style: { display: 'flex', gap: 8 } },
+                h('button', { type: 'button', style: btnStyle('default', false), onClick: handleReset }, '重置默认'),
+                h('button', { type: 'button', style: btnStyle('primary', saving), disabled: saving, onClick: handleSave }, saving ? '保存中...' : '保存参数'),
+              ),
+            ),
+            h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 } },
+              ...(widget.sliders || []).map(s => {
+                const cur = values[s.name] !== undefined ? values[s.name] : s.value
+                return h('div', {
+                  key: s.name,
+                  style: { background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '8px 10px' },
+                },
+                  h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 } },
+                    h('label', { htmlFor: `slider-${widget.id}-${s.name}`, style: { fontWeight: 600, color: COLORS.ink } }, `${s.label} (${s.name})`),
+                    h('span', {
+                      'data-testid': `slider-val-${s.name}`,
+                      style: { fontFamily: 'ui-monospace, Menlo, monospace', color: COLORS.primary, fontWeight: 600 },
+                    }, `${cur}${s.unit ? ` ${s.unit}` : ''}`),
+                  ),
+                  h('input', {
+                    id: `slider-${widget.id}-${s.name}`,
+                    type: 'range',
+                    'aria-label': `${s.label} (${s.name})`,
+                    min: s.min,
+                    max: s.max,
+                    step: s.step,
+                    value: cur,
+                    style: { width: '100%', accentColor: COLORS.primary, cursor: 'pointer' },
+                    onChange: (event) => {
+                      const nextVal = Number(event.target.value)
+                      setValues(prev => Object.assign({}, prev, { [s.name]: nextVal }))
+                    },
+                  }),
+                  h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: COLORS.muted } },
+                    h('span', null, String(s.min)),
+                    h('span', null, String(s.max)),
+                  ),
+                )
+              }),
+            ),
+          )
+          : null,
+      )
+    }
+
+    // =========================================================================
+    // Widget 2: Interactive Quiz Card
+    // =========================================================================
+    function gradeQuestionLocal(q, answer) {
+      if (answer === undefined) return false
+      if (q.type === 'single') return typeof answer === 'string' && answer === q.answer
+      if (q.type === 'multi') {
+        const exp = (Array.isArray(q.answer) ? q.answer : []).slice().sort().join('\u0000')
+        const got = (Array.isArray(answer) ? Array.from(new Set(answer)) : []).sort().join('\u0000')
+        return exp === got
+      }
+      if (typeof answer !== 'string') return false
+      const norm = (s) => {
+        const t = s.trim().replace(/\s+/g, ' ')
+        return q.caseSensitive ? t : t.toLowerCase()
+      }
+      const submitted = norm(answer)
+      if (!submitted) return false
+      const accepted = [String(q.answer)].concat(q.acceptableAnswers || [])
+      return accepted.some(item => norm(item) === submitted)
+    }
+
+    function QuizView(props) {
+      const widget = props.widget
+      const [answers, setAnswers] = useState(() => (widget.progress && widget.progress.answers ? Object.assign({}, widget.progress.answers) : {}))
+      const [submitted, setSubmitted] = useState(() => Boolean(widget.progress && widget.progress.attempts > 0))
+      const [hintsOpen, setHintsOpen] = useState({})
+      const [saving, setSaving] = useState(false)
+
+      useEffect(() => {
+        setAnswers(widget.progress && widget.progress.answers ? Object.assign({}, widget.progress.answers) : {})
+        setSubmitted(Boolean(widget.progress && widget.progress.attempts > 0))
+        setHintsOpen({})
+      }, [widget.id])
+
+      const questions = widget.questions || []
+      const gradeSummary = useMemo(() => {
+        let score = 0
+        let maxScore = 0
+        const results = {}
+        for (let i = 0; i < questions.length; i += 1) {
+          const q = questions[i]
+          maxScore += q.points || 1
+          const ok = gradeQuestionLocal(q, answers[q.id])
+          results[q.id] = ok
+          if (ok) score += q.points || 1
+        }
+        const percent = maxScore > 0 ? Math.round((score / maxScore) * 1000) / 10 : 0
+        const passed = percent >= (widget.passingScore || 60)
+        return { score, maxScore, percent, passed, results }
+      }, [questions, answers, widget.passingScore])
+
+      const handleSubmit = () => {
+        setSubmitted(true)
+        setSaving(true)
+        Promise.resolve(props.onSaveProgress({ answers }))
+          .finally(() => setSaving(false))
+      }
+
+      const handleReset = () => {
+        setAnswers({})
+        setSubmitted(false)
+      }
+
+      return h('div', null,
+        submitted
+          ? h('div', {
+            style: {
+              padding: '10px 14px',
+              borderRadius: 9,
+              marginBottom: 12,
+              background: gradeSummary.passed ? COLORS.okBg : COLORS.warnBg,
+              color: gradeSummary.passed ? COLORS.ok : COLORS.warn,
+              border: `1px solid ${gradeSummary.passed ? '#98dfb3' : '#f1d27c'}`,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              fontSize: 13,
+              fontWeight: 600,
+            },
+          },
+            h('span', null, `当前测验得分：${gradeSummary.score} / ${gradeSummary.maxScore}（${gradeSummary.percent}% · ${gradeSummary.passed ? '已达标' : '待巩固'}）`),
+            h('span', { style: { fontSize: 11.5, fontWeight: 500 } }, `及格线 ${widget.passingScore || 60}%`),
+          )
+          : null,
+
+        ...questions.map((q, idx) => {
+          const isCorrect = submitted ? Boolean(gradeSummary.results[q.id]) : null
+          return h('div', {
+            key: q.id,
+            style: {
+              border: `1px solid ${submitted ? (isCorrect ? '#98dfb3' : '#f7b4ae') : COLORS.border}`,
+              borderRadius: 10,
+              background: COLORS.surface,
+              padding: 14,
+              marginBottom: 12,
+            },
+          },
+            h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 8 } },
+              h('div', { style: { fontSize: 13.5, fontWeight: 600, color: COLORS.ink } }, `${idx + 1}. ${q.prompt}`),
+              h('span', { style: { fontSize: 11.5, color: COLORS.muted, whiteSpace: 'nowrap' } },
+                `${q.type === 'single' ? '单选' : q.type === 'multi' ? '多选' : '简答'} · ${q.points || 1} 分`,
+              ),
+            ),
+
+            q.type === 'single'
+              ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                ...(q.options || []).map(opt =>
+                  h('label', {
+                    key: opt.id,
+                    style: {
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      padding: '6px 8px',
+                      borderRadius: 6,
+                      background: answers[q.id] === opt.id ? COLORS.primaryBg : COLORS.bg,
+                      cursor: 'pointer',
+                      fontSize: 13,
+                    },
+                  },
+                    h('input', {
+                      type: 'radio',
+                      name: `quiz-${widget.id}-${q.id}`,
+                      checked: answers[q.id] === opt.id,
+                      onChange: () => setAnswers(prev => Object.assign({}, prev, { [q.id]: opt.id })),
+                    }),
+                    h('span', null, `${opt.id}. ${opt.text}`),
+                  ),
+                ),
+              )
+              : q.type === 'multi'
+                ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                  ...(q.options || []).map(opt => {
+                    const currentArr = Array.isArray(answers[q.id]) ? answers[q.id] : []
+                    const checked = currentArr.indexOf(opt.id) >= 0
+                    return h('label', {
+                      key: opt.id,
+                      style: {
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '6px 8px',
+                        borderRadius: 6,
+                        background: checked ? COLORS.primaryBg : COLORS.bg,
+                        cursor: 'pointer',
+                        fontSize: 13,
+                      },
+                    },
+                      h('input', {
+                        type: 'checkbox',
+                        checked,
+                        onChange: (event) => {
+                          setAnswers(prev => {
+                            const set = new Set(Array.isArray(prev[q.id]) ? prev[q.id] : [])
+                            if (event.target.checked) set.add(opt.id)
+                            else set.delete(opt.id)
+                            return Object.assign({}, prev, { [q.id]: Array.from(set) })
+                          })
+                        },
+                      }),
+                      h('span', null, `${opt.id}. ${opt.text}`),
+                    )
+                  }),
+                )
+                : h('input', {
+                  type: 'text',
+                  'aria-label': `简答题 ${idx + 1}`,
+                  placeholder: '输入简答答案...',
+                  value: typeof answers[q.id] === 'string' ? answers[q.id] : '',
+                  onChange: (event) => setAnswers(prev => Object.assign({}, prev, { [q.id]: event.target.value })),
+                  style: {
+                    width: '100%',
+                    maxWidth: 360,
+                    padding: '7px 10px',
+                    borderRadius: 7,
+                    border: `1px solid ${COLORS.border}`,
+                    fontSize: 13,
+                  },
+                }),
+
+            q.hint
+              ? h('div', { style: { marginTop: 8 } },
+                h('button', {
+                  type: 'button',
+                  style: Object.assign(btnStyle('default', false), { padding: '4px 9px', fontSize: 11.5 }),
+                  onClick: () => setHintsOpen(prev => Object.assign({}, prev, { [q.id]: !prev[q.id] })),
+                }, hintsOpen[q.id] ? '隐藏提示' : '查看提示'),
+                hintsOpen[q.id]
+                  ? h('div', {
+                    style: {
+                      marginTop: 6,
+                      padding: '7px 10px',
+                      borderRadius: 6,
+                      background: COLORS.warnBg,
+                      color: COLORS.warn,
+                      fontSize: 12.5,
+                    },
+                  }, `提示：${q.hint}`)
+                  : null,
+              )
+              : null,
+
+            submitted
+              ? h('div', {
+                style: {
+                  marginTop: 8,
+                  padding: '8px 10px',
+                  borderRadius: 7,
+                  background: isCorrect ? COLORS.okBg : COLORS.errBg,
+                  color: isCorrect ? COLORS.ok : COLORS.err,
+                  fontSize: 12.5,
+                },
+              }, `${isCorrect ? '回答正确。' : `参考答案：${Array.isArray(q.answer) ? q.answer.join(', ') : q.answer}。`}${q.explanation}`)
+              : null,
+          )
+        }),
+
+        h('div', { style: { display: 'flex', gap: 8, marginTop: 4 } },
+          h('button', { type: 'button', style: btnStyle('primary', saving), disabled: saving, onClick: handleSubmit }, saving ? '判分并保存中...' : '提交判分并保存'),
+          h('button', { type: 'button', style: btnStyle('default', false), onClick: handleReset }, '重置作答'),
+        ),
+      )
+    }
+
+    // =========================================================================
+    // Widget 3: Step-by-Step Proof / Derivation Walkthrough
+    // =========================================================================
+    function WalkthroughView(props) {
+      const widget = props.widget
+      const steps = widget.steps || []
+      const [revealed, setRevealed] = useState(() => Math.min(steps.length, Math.max(1, (widget.progress && widget.progress.revealedCount) || 1)))
+      const [shownCheckpoints, setShownCheckpoints] = useState(() => {
+        const init = {}
+        const done = (widget.progress && widget.progress.completedCheckpoints) || []
+        done.forEach(id => { init[id] = true })
+        return init
+      })
+
+      useEffect(() => {
+        setRevealed(Math.min(steps.length, Math.max(1, (widget.progress && widget.progress.revealedCount) || 1)))
+        const init = {}
+        const done = (widget.progress && widget.progress.completedCheckpoints) || []
+        done.forEach(id => { init[id] = true })
+        setShownCheckpoints(init)
+      }, [widget.id, steps.length])
+
+      const persistStep = (nextRevealed, nextMap) => {
+        const completedCheckpoints = Object.keys(nextMap).filter(k => nextMap[k])
+        props.onSaveProgress({ revealedCount: nextRevealed, completedCheckpoints })
+      }
+
+      return h('div', null,
+        h('div', {
+          style: {
+            border: `1px solid ${COLORS.border}`,
+            borderRadius: 10,
+            background: COLORS.purpleBg,
+            padding: 12,
+            marginBottom: 12,
+          },
+        },
+          h('div', { style: { fontSize: 13, fontWeight: 600, color: COLORS.purple } }, `推导目标：${widget.goal}`),
+          Array.isArray(widget.prerequisites) && widget.prerequisites.length > 0
+            ? h('div', { style: { fontSize: 12, color: COLORS.muted, marginTop: 4 } }, `前置知识：${widget.prerequisites.join(' · ')}`)
+            : null,
+        ),
+
+        ...steps.slice(0, revealed).map((step, idx) =>
+          h('div', {
+            key: step.id,
+            style: {
+              border: `1px solid ${COLORS.border}`,
+              borderRadius: 10,
+              background: COLORS.surface,
+              padding: 14,
+              marginBottom: 10,
+            },
+          },
+            h('div', { style: { fontSize: 13.5, fontWeight: 600, color: COLORS.ink, marginBottom: 6 } }, `步骤 ${idx + 1}：${step.title}`),
+            h('div', { style: { fontSize: 13, color: COLORS.ink, lineHeight: 1.6 } }, step.body),
+            step.formula
+              ? h('pre', {
+                style: {
+                  margin: '8px 0 0',
+                  padding: '9px 12px',
+                  borderRadius: 7,
+                  background: COLORS.bg,
+                  borderLeft: `3px solid ${COLORS.primary}`,
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  fontSize: 12.5,
+                  whiteSpace: 'pre-wrap',
+                  overflowX: 'auto',
+                },
+              }, step.formula)
+              : null,
+            step.note
+              ? h('div', {
+                style: {
+                  marginTop: 8,
+                  padding: '7px 10px',
+                  borderRadius: 6,
+                  background: COLORS.warnBg,
+                  color: COLORS.warn,
+                  fontSize: 12,
+                },
+              }, `要点说明：${step.note}`)
+              : null,
+            step.checkpoint
+              ? h('div', {
+                style: {
+                  marginTop: 10,
+                  paddingTop: 8,
+                  borderTop: `1px dashed ${COLORS.border}`,
+                },
+              },
+                h('div', { style: { fontSize: 12.5, fontWeight: 600, color: COLORS.ink, marginBottom: 6 } }, `自检问题：${step.checkpoint.prompt}`),
+                h('button', {
+                  type: 'button',
+                  style: Object.assign(btnStyle('default', false), { padding: '4px 10px', fontSize: 12 }),
+                  onClick: () => {
+                    const nextMap = Object.assign({}, shownCheckpoints, { [step.id]: !shownCheckpoints[step.id] })
+                    setShownCheckpoints(nextMap)
+                    if (nextMap[step.id]) persistStep(revealed, nextMap)
+                  },
+                }, shownCheckpoints[step.id] ? '收起自检解答' : '查看自检解答'),
+                shownCheckpoints[step.id]
+                  ? h('div', {
+                    style: {
+                      marginTop: 6,
+                      padding: '8px 10px',
+                      borderRadius: 6,
+                      background: COLORS.okBg,
+                      color: COLORS.ok,
+                      fontSize: 12.5,
+                    },
+                  }, step.checkpoint.answer)
+                  : null,
+              )
+              : null,
+          ),
+        ),
+
+        revealed >= steps.length && widget.conclusion
+          ? h('div', {
+            style: {
+              padding: '10px 12px',
+              borderRadius: 8,
+              background: COLORS.okBg,
+              color: COLORS.ok,
+              border: '1px solid #98dfb3',
+              fontSize: 13,
+              marginBottom: 10,
+            },
+          }, `结论：${widget.conclusion}`)
+          : null,
+
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8 } },
+          revealed < steps.length
+            ? h('button', {
+              type: 'button',
+              style: btnStyle('primary', false),
+              onClick: () => {
+                const next = Math.min(steps.length, revealed + 1)
+                setRevealed(next)
+                persistStep(next, shownCheckpoints)
+              },
+            }, `展开下一步（${revealed}/${steps.length}）`)
+            : null,
+          revealed < steps.length
+            ? h('button', {
+              type: 'button',
+              style: btnStyle('default', false),
+              onClick: () => {
+                setRevealed(steps.length)
+                persistStep(steps.length, shownCheckpoints)
+              },
+            }, '全部展开')
+            : null,
+          revealed > 1
+            ? h('button', {
+              type: 'button',
+              style: btnStyle('default', false),
+              onClick: () => {
+                setRevealed(1)
+                persistStep(1, shownCheckpoints)
+              },
+            }, '收起重练')
+            : null,
+        ),
+      )
+    }
+
+    // =========================================================================
+    // Widget 4: Flip-Card Spaced Study Deck
+    // =========================================================================
+    function FlashcardsView(props) {
+      const widget = props.widget
+      const cards = widget.cards || []
+      const [index, setIndex] = useState(0)
+      const [flipped, setFlipped] = useState(false)
+      const [showHint, setShowHint] = useState(false)
+      const [saving, setSaving] = useState(false)
+
+      useEffect(() => {
+        setIndex(0)
+        setFlipped(false)
+        setShowHint(false)
+      }, [widget.id])
+
+      if (cards.length === 0) {
+        return h('div', { style: { color: COLORS.muted, fontSize: 13 } }, '该卡组为空。')
+      }
+
+      const card = cards[Math.min(index, cards.length - 1)]
+      const ratingsMap = (widget.progress && widget.progress.ratings) || {}
+      const masteredCount = cards.filter(c => ratingsMap[c.id] && ratingsMap[c.id].rating === 'good').length
+      const currentEntry = ratingsMap[card.id]
+
+      const handleRate = (rating) => {
+        setSaving(true)
+        Promise.resolve(props.onSaveProgress({ cardId: card.id, rating }))
+          .then(() => {
+            setFlipped(false)
+            setShowHint(false)
+            if (index < cards.length - 1) setIndex(index + 1)
+          })
+          .finally(() => setSaving(false))
+      }
+
+      return h('div', null,
+        h('div', {
+          style: {
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginBottom: 8,
+            fontSize: 12.5,
+            color: COLORS.muted,
+          },
+        },
+          h('span', null, `卡片 ${index + 1} / ${cards.length}${card.tag ? ` · ${card.tag}` : ''}`),
+          h('span', { style: { fontWeight: 600, color: COLORS.ok } }, `已掌握 ${masteredCount} / ${cards.length}`),
+        ),
+
+        h('div', {
+          style: {
+            height: 6,
+            borderRadius: 999,
+            background: COLORS.subtle,
+            overflow: 'hidden',
+            marginBottom: 12,
+          },
+        },
+          h('div', {
+            style: {
+              width: `${Math.round((masteredCount / cards.length) * 100)}%`,
+              height: '100%',
+              background: COLORS.ok,
+              transition: 'width 150ms ease',
+            },
+          }),
+        ),
+
+        h('div', {
+          role: 'button',
+          tabIndex: 0,
+          'aria-label': flipped ? '卡片背面，点击翻回正面' : '卡片正面，点击翻转查看背面',
+          onClick: () => setFlipped(!flipped),
+          onKeyDown: (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              setFlipped(!flipped)
+            }
+          },
+          style: {
+            minHeight: 165,
+            border: `1.5px solid ${flipped ? COLORS.primary : COLORS.border}`,
+            borderRadius: 12,
+            background: flipped ? '#f5f9ff' : COLORS.surface,
+            padding: '24px 20px',
+            display: 'flex',
+            flexDirection: 'column',
+            justifyContent: 'center',
+            alignItems: 'center',
+            textAlign: 'center',
+            cursor: 'pointer',
+            marginBottom: 12,
+          },
+        },
+          h('div', { style: { fontSize: 11.5, color: COLORS.muted, marginBottom: 8 } },
+            flipped ? '背面答案（点击翻回正面）' : '正面提问（点击翻转查看答案）',
+          ),
+          h('div', { style: { fontSize: 15.5, fontWeight: 600, color: COLORS.ink, lineHeight: 1.55, whiteSpace: 'pre-wrap' } },
+            flipped ? card.back : card.front,
+          ),
+          currentEntry
+            ? h('div', { style: { marginTop: 10, fontSize: 11.5, color: COLORS.muted } },
+              `上次自评：${currentEntry.rating} · 复习 ${currentEntry.reviews} 次 · 下次间隔 ${currentEntry.nextIntervalDays} 天`,
+            )
+            : null,
+        ),
+
+        card.hint && !flipped
+          ? h('div', { style: { marginBottom: 10 } },
+            h('button', {
+              type: 'button',
+              style: Object.assign(btnStyle('default', false), { padding: '4px 10px', fontSize: 12 }),
+              onClick: () => setShowHint(!showHint),
+            }, showHint ? '隐藏提示' : '查看提示'),
+            showHint
+              ? h('div', { style: { marginTop: 6, padding: '7px 10px', borderRadius: 6, background: COLORS.warnBg, color: COLORS.warn, fontSize: 12.5 } }, card.hint)
+              : null,
+          )
+          : null,
+
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 10 } },
+          h('button', {
+            type: 'button',
+            style: btnStyle('default', index === 0),
+            disabled: index === 0,
+            onClick: () => { setIndex(index - 1); setFlipped(false); setShowHint(false) },
+          }, '上一张'),
+          h('button', {
+            type: 'button',
+            style: btnStyle('primary', false),
+            onClick: () => setFlipped(!flipped),
+          }, flipped ? '翻回正面' : '翻转卡片'),
+          h('button', {
+            type: 'button',
+            style: btnStyle('default', index >= cards.length - 1),
+            disabled: index >= cards.length - 1,
+            onClick: () => { setIndex(index + 1); setFlipped(false); setShowHint(false) },
+          }, '下一张'),
+        ),
+
+        flipped
+          ? h('div', {
+            style: {
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 8,
+              alignItems: 'center',
+              padding: '10px 12px',
+              borderRadius: 9,
+              background: COLORS.bg,
+              border: `1px solid ${COLORS.border}`,
+            },
+          },
+            h('span', { style: { fontSize: 12.5, color: COLORS.muted } }, '记录本卡掌握度：'),
+            h('button', { type: 'button', style: btnStyle('err', saving), disabled: saving, onClick: () => handleRate('again') }, '重来 (again)'),
+            h('button', { type: 'button', style: btnStyle('warn', saving), disabled: saving, onClick: () => handleRate('hard') }, '困难 (hard)'),
+            h('button', { type: 'button', style: btnStyle('ok', saving), disabled: saving, onClick: () => handleRate('good') }, '掌握 (good)'),
+          )
+          : null,
+      )
+    }
+
+    // =========================================================================
+    // Main 3-Tab GenUI Panel
+    // =========================================================================
+    function GenUiPanel() {
+      const [workspaces, setWorkspaces] = useState([])
+      const [workspaceId, setWorkspaceId] = useState('')
+      const [wsLoaded, setWsLoaded] = useState(false)
+      const [activeTab, setActiveTab] = useState('canvas')
+
+      const [widgets, setWidgets] = useState([])
+      const [kindFilter, setKindFilter] = useState('all')
+      const [selectedPath, setSelectedPath] = useState('')
+      const [activeWidget, setActiveWidget] = useState(null)
+      const [activeErrors, setActiveErrors] = useState([])
+      const [examples, setExamples] = useState([])
+      const [skills, setSkills] = useState([])
+
+      const [notice, setNotice] = useState(null)
+      const [loadingList, setLoadingList] = useState(false)
+      const [exportingPath, setExportingPath] = useState('')
+      const [validateInput, setValidateInput] = useState('')
+      const [validateReport, setValidateReport] = useState(null)
+
+      const withWs = useCallback((urlPath) => {
+        if (!workspaceId) return urlPath
+        const sep = urlPath.indexOf('?') >= 0 ? '&' : '?'
+        return `${urlPath}${sep}workspace=${encodeURIComponent(workspaceId)}`
+      }, [workspaceId])
+
+      // Load workspaces, examples, and bundled skills on mount
+      useEffect(() => {
+        let alive = true
+        fetch('/api/genui/workspaces')
+          .then(res => (res.ok ? res.json() : { workspaces: [] }))
+          .then(data => {
+            if (!alive) return
+            const list = Array.isArray(data.workspaces) ? data.workspaces : []
+            setWorkspaces(list)
+            if (list.length === 1) setWorkspaceId(list[0].id)
+            setWsLoaded(true)
+          })
+          .catch(() => { if (alive) setWsLoaded(true) })
+
+        fetch('/api/genui/examples')
+          .then(res => (res.ok ? res.json() : { examples: [] }))
+          .then(data => { if (alive && Array.isArray(data.examples)) setExamples(data.examples) })
+          .catch(() => {})
+
+        fetch('/api/genui/skills')
+          .then(res => (res.ok ? res.json() : { skills: [] }))
+          .then(data => { if (alive && Array.isArray(data.skills)) setSkills(data.skills) })
+          .catch(() => {})
+
+        return () => { alive = false }
+      }, [])
+
+      const loadWidgets = useCallback((preferPath) => {
+        if (!wsLoaded) return
+        if (workspaces.length > 1 && !workspaceId) return
+        setLoadingList(true)
+        fetch(withWs('/api/genui/widgets'))
+          .then(res => res.json())
+          .then(data => {
+            if (data.error) {
+              setNotice({ tone: 'err', text: data.error })
+              setWidgets([])
+              return
+            }
+            const list = Array.isArray(data.widgets) ? data.widgets : []
+            setWidgets(list)
+            const nextPath = preferPath && list.some(item => item.path === preferPath)
+              ? preferPath
+              : selectedPath && list.some(item => item.path === selectedPath)
+                ? selectedPath
+                : list.length > 0
+                  ? list[0].path
+                  : ''
+            setSelectedPath(nextPath)
+          })
+          .catch(error => setNotice({ tone: 'err', text: `加载教具列表失败：${String(error)}` }))
+          .finally(() => setLoadingList(false))
+      }, [wsLoaded, workspaces.length, workspaceId, withWs, selectedPath])
+
+      useEffect(() => {
+        loadWidgets()
+      }, [wsLoaded, workspaceId])
+
+      useEffect(() => {
+        if (!selectedPath) {
+          setActiveWidget(null)
+          setActiveErrors([])
+          return undefined
+        }
+        let alive = true
+        fetch(withWs(`/api/genui/widget?path=${encodeURIComponent(selectedPath)}`))
+          .then(res => res.json())
+          .then(data => {
+            if (!alive) return
+            if (data.valid && data.widget) {
+              setActiveWidget(data.widget)
+              setActiveErrors([])
+            } else {
+              setActiveWidget(null)
+              setActiveErrors(Array.isArray(data.errors) ? data.errors : [{ path: '', message: data.error || '教具校验失败' }])
+            }
+          })
+          .catch(error => {
+            if (alive) {
+              setActiveWidget(null)
+              setActiveErrors([{ path: '', message: String(error) }])
+            }
+          })
+        return () => { alive = false }
+      }, [selectedPath, withWs])
+
+      const handleSaveProgress = (payload) => {
+        if (!selectedPath) return Promise.resolve()
+        return fetch(withWs('/api/genui/progress'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(Object.assign({ path: selectedPath }, payload)),
+        })
+          .then(res => res.json())
+          .then(data => {
+            if (data.error) {
+              setNotice({ tone: 'err', text: data.error })
+              return
+            }
+            if (data.widget) setActiveWidget(data.widget)
+            setWidgets(prev => prev.map(row => (
+              row.path === selectedPath
+                ? Object.assign({}, row, { progressSummary: data.progressSummary || row.progressSummary })
+                : row
+            )))
+            setNotice({ tone: 'ok', text: `已保存学习进度：${data.progressSummary || '完成'}` })
+          })
+          .catch(error => setNotice({ tone: 'err', text: `保存进度失败：${String(error)}` }))
+      }
+
+      const handleExportHtml = (targetPath) => {
+        setExportingPath(targetPath)
+        fetch(withWs('/api/genui/export'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ path: targetPath }),
+        })
+          .then(res => res.json())
+          .then(data => {
+            if (data.error) {
+              setNotice({ tone: 'err', text: data.error })
+            } else {
+              setNotice({ tone: 'ok', text: `已导出离线交互讲义：${data.output}（${data.sizeBytes} 字节，零外链 / 无 eval）` })
+            }
+          })
+          .catch(error => setNotice({ tone: 'err', text: `导出失败：${String(error)}` }))
+          .finally(() => setExportingPath(''))
+      }
+
+      const handleSeedExample = (exampleId) => {
+        fetch(withWs('/api/genui/seed-example'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id: exampleId }),
+        })
+          .then(res => res.json())
+          .then(data => {
+            if (data.error) {
+              setNotice({ tone: 'err', text: data.error })
+              return
+            }
+            setNotice({ tone: 'ok', text: `已导入示例教具到工作区：${data.path}` })
+            loadWidgets(data.path)
+          })
+          .catch(error => setNotice({ tone: 'err', text: `导入示例失败：${String(error)}` }))
+      }
+
+      const handleValidateManual = () => {
+        if (!validateInput.trim()) {
+          setValidateReport({ valid: false, errors: [{ path: '', message: '请先粘贴 .genui.json 内容' }], warnings: [] })
+          return
+        }
+        fetch(withWs('/api/genui/validate'), {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ widget: validateInput }),
+        })
+          .then(res => res.json())
+          .then(data => setValidateReport(data))
+          .catch(error => setValidateReport({ valid: false, errors: [{ path: '', message: String(error) }], warnings: [] }))
+      }
+
+      const filteredWidgets = useMemo(() => {
+        if (kindFilter === 'all') return widgets
+        return widgets.filter(w => w.kind === kindFilter)
+      }, [widgets, kindFilter])
+
+      const tabButton = (id, label) => {
+        const active = activeTab === id
+        return h('button', {
+          type: 'button',
+          role: 'tab',
+          'aria-selected': active,
+          onClick: () => setActiveTab(id),
+          style: {
+            padding: '7px 14px',
+            borderRadius: 8,
+            border: 'none',
+            cursor: 'pointer',
+            fontSize: 13,
+            fontWeight: active ? 600 : 500,
+            background: active ? COLORS.primary : 'transparent',
+            color: active ? '#ffffff' : COLORS.muted,
+          },
+        }, label)
+      }
+
+      return h('div', {
+        style: {
+          height: '100%',
+          overflowY: 'auto',
+          background: COLORS.bg,
+          color: COLORS.ink,
+          fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif',
+          padding: 16,
+          boxSizing: 'border-box',
+        },
+      },
+        // Header Bar
+        h('div', {
+          style: {
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            padding: '12px 16px',
+            borderRadius: 11,
+            background: COLORS.surface,
+            border: `1px solid ${COLORS.border}`,
+            marginBottom: 12,
+          },
+        },
+          h('div', null,
+            h('div', { style: { fontSize: 15.5, fontWeight: 700, color: COLORS.ink } }, '活页 交互教具（GenUI）'),
+            h('div', { style: { fontSize: 12, color: COLORS.muted, marginTop: 2 } }, '声明式 JSON 交互画板 · 零 eval 数学解析 · 离线 HTML 讲义导出'),
+          ),
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
+            workspaces.length > 1
+              ? h('select', {
+                'aria-label': '选择工作区',
+                value: workspaceId,
+                onChange: (event) => setWorkspaceId(event.target.value),
+                style: { padding: '6px 8px', borderRadius: 7, border: `1px solid ${COLORS.border}`, fontSize: 12.5 },
+              },
+                h('option', { value: '' }, '请选择工作区'),
+                ...workspaces.map(ws => h('option', { key: ws.id, value: ws.id }, ws.path)),
+              )
+              : null,
+            h('div', {
+              role: 'tablist',
+              'aria-label': '活页功能页签',
+              style: { display: 'inline-flex', gap: 4, background: COLORS.subtle, padding: 3, borderRadius: 9 },
+            },
+              tabButton('canvas', '交互画板'),
+              tabButton('export', '导出与校验'),
+              tabButton('skills', '技能'),
+            ),
+            h('button', { type: 'button', style: btnStyle('default', loadingList), onClick: () => loadWidgets() }, loadingList ? '刷新中' : '刷新'),
+          ),
+        ),
+
+        // Status banner
+        notice
+          ? h('div', {
+            role: 'status',
+            style: {
+              padding: '8px 12px',
+              borderRadius: 8,
+              marginBottom: 12,
+              fontSize: 12.5,
+              background: notice.tone === 'ok' ? COLORS.okBg : COLORS.errBg,
+              color: notice.tone === 'ok' ? COLORS.ok : COLORS.err,
+              border: `1px solid ${notice.tone === 'ok' ? '#98dfb3' : '#f7b4ae'}`,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            },
+          },
+            h('span', null, notice.text),
+            h('button', {
+              type: 'button',
+              onClick: () => setNotice(null),
+              style: { border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 12 },
+            }, '关闭'),
+          )
+          : null,
+
+        // =====================================================================
+        // TAB 1: 交互画板
+        // =====================================================================
+        activeTab === 'canvas'
+          ? h('div', { style: { display: 'grid', gridTemplateColumns: 'minmax(210px, 250px) 1fr', gap: 14, alignItems: 'start' } },
+            // Left Widget List
+            h('div', {
+              style: {
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: 11,
+                background: COLORS.surface,
+                padding: 12,
+              },
+            },
+              h('div', { style: { fontSize: 12.5, fontWeight: 600, marginBottom: 8 } }, `工作区教具（${widgets.length}）`),
+              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 10 } },
+                ...['all', 'plotter', 'quiz', 'walkthrough', 'flashcards'].map(k => {
+                  const active = kindFilter === k
+                  const label = k === 'all' ? '全部' : KIND_META[k].short
+                  return h('button', {
+                    key: k,
+                    type: 'button',
+                    onClick: () => setKindFilter(k),
+                    style: {
+                      padding: '3px 8px',
+                      borderRadius: 999,
+                      border: `1px solid ${active ? COLORS.primary : COLORS.border}`,
+                      background: active ? COLORS.primaryBg : COLORS.surface,
+                      color: active ? COLORS.primary : COLORS.muted,
+                      fontSize: 11.5,
+                      fontWeight: active ? 600 : 400,
+                      cursor: 'pointer',
+                    },
+                  }, label)
+                }),
+              ),
+              filteredWidgets.length === 0
+                ? h('div', { style: { fontSize: 12, color: COLORS.muted, padding: '8px 0' } }, '当前工作区暂无匹配的 .genui.json 教具。')
+                : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                  ...filteredWidgets.map(item => {
+                    const selected = item.path === selectedPath
+                    return h('button', {
+                      key: item.path,
+                      type: 'button',
+                      onClick: () => setSelectedPath(item.path),
+                      style: {
+                        textAlign: 'left',
+                        padding: '9px 10px',
+                        borderRadius: 8,
+                        border: `1.5px solid ${selected ? COLORS.primary : COLORS.border}`,
+                        background: selected ? '#f2f7fc' : COLORS.surface,
+                        cursor: 'pointer',
+                      },
+                    },
+                      h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 } },
+                        item.valid && item.kind
+                          ? h('span', { style: badgeStyle(item.kind) }, KIND_META[item.kind].label)
+                          : h('span', { style: { fontSize: 11, color: COLORS.err, fontWeight: 600 } }, '格式错误'),
+                        item.itemCount !== undefined
+                          ? h('span', { style: { fontSize: 11, color: COLORS.muted } }, `${item.itemCount} 项`)
+                          : null,
+                      ),
+                      h('div', { style: { fontSize: 13, fontWeight: 600, color: COLORS.ink, marginBottom: 2 } }, item.title || item.path),
+                      h('div', { style: { fontSize: 11, color: COLORS.muted, wordBreak: 'break-all' } }, item.progressSummary || item.path),
+                    )
+                  }),
+                ),
+
+              examples.length > 0
+                ? h('div', { style: { marginTop: 12, paddingTop: 10, borderTop: `1px solid ${COLORS.border}` } },
+                  h('div', { style: { fontSize: 11.5, fontWeight: 600, color: COLORS.muted, marginBottom: 6 } }, '快速导入内置示例'),
+                  h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 5 } },
+                    ...examples.map(ex =>
+                      h('button', {
+                        key: ex.id,
+                        type: 'button',
+                        onClick: () => handleSeedExample(ex.id),
+                        style: Object.assign(btnStyle('default', false), { padding: '3px 7px', fontSize: 11 }),
+                      }, `+ ${KIND_META[ex.kind] ? KIND_META[ex.kind].short : ex.kind}`),
+                    ),
+                  ),
+                )
+                : null,
+            ),
+
+            // Right Interactive Stage
+            h('div', {
+              style: {
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: 11,
+                background: COLORS.surface,
+                padding: 16,
+                minHeight: 360,
+              },
+            },
+              activeWidget
+                ? h('div', null,
+                  h('div', {
+                    style: {
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      justifyContent: 'space-between',
+                      alignItems: 'flex-start',
+                      gap: 10,
+                      paddingBottom: 12,
+                      marginBottom: 14,
+                      borderBottom: `1px solid ${COLORS.border}`,
+                    },
+                  },
+                    h('div', null,
+                      h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 4 } },
+                        h('span', { style: badgeStyle(activeWidget.kind) }, KIND_META[activeWidget.kind].label),
+                        activeWidget.subject ? h('span', { style: { fontSize: 11.5, color: COLORS.muted, background: COLORS.subtle, padding: '2px 7px', borderRadius: 999 } }, activeWidget.subject) : null,
+                        h('code', { style: { fontSize: 11, color: COLORS.muted } }, selectedPath),
+                      ),
+                      h('div', { style: { fontSize: 16.5, fontWeight: 700, color: COLORS.ink } }, activeWidget.title),
+                      activeWidget.description ? h('div', { style: { fontSize: 12.5, color: COLORS.muted, marginTop: 3 } }, activeWidget.description) : null,
+                    ),
+                    h('button', {
+                      type: 'button',
+                      style: btnStyle('default', exportingPath === selectedPath),
+                      disabled: exportingPath === selectedPath,
+                      onClick: () => handleExportHtml(selectedPath),
+                    }, exportingPath === selectedPath ? '导出中...' : '导出离线 HTML'),
+                  ),
+                  activeWidget.kind === 'plotter' ? h(PlotterView, { key: activeWidget.id, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
+                  activeWidget.kind === 'quiz' ? h(QuizView, { key: activeWidget.id, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
+                  activeWidget.kind === 'walkthrough' ? h(WalkthroughView, { key: activeWidget.id, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
+                  activeWidget.kind === 'flashcards' ? h(FlashcardsView, { key: activeWidget.id, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
+                )
+                : activeErrors.length > 0
+                  ? h('div', { style: { padding: 12, borderRadius: 8, background: COLORS.errBg, color: COLORS.err } },
+                    h('div', { style: { fontWeight: 600, marginBottom: 6 } }, `教具 ${selectedPath} 未通过 Schema 校验：`),
+                    ...activeErrors.map((err, i) => h('div', { key: i, style: { fontSize: 12.5 } }, `- ${err.path ? `${err.path}: ` : ''}${err.message}`)),
+                  )
+                  : h('div', { style: { textAlign: 'center', padding: '56px 20px', color: COLORS.muted } },
+                    h('div', { style: { fontSize: 14, fontWeight: 600, color: COLORS.ink, marginBottom: 6 } }, '尚未选择教具'),
+                    h('div', { style: { fontSize: 12.5 } }, '可在对话中让助手通过 genui_create_widget 生成交互教具，或点击左侧「快速导入内置示例」立即体验。'),
+                  ),
+            ),
+          )
+          : null,
+
+        // =====================================================================
+        // TAB 2: 导出与校验
+        // =====================================================================
+        activeTab === 'export'
+          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14 } },
+            h('div', {
+              style: {
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: 11,
+                background: COLORS.surface,
+                padding: 16,
+              },
+            },
+              h('div', { style: { fontSize: 14, fontWeight: 700, marginBottom: 10 } }, '工作区教具清单与一键离线导出'),
+              widgets.length === 0
+                ? h('div', { style: { fontSize: 13, color: COLORS.muted } }, '工作区暂无 .genui.json 文件。')
+                : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+                  ...widgets.map(item =>
+                    h('div', {
+                      key: item.path,
+                      style: {
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        border: `1px solid ${item.valid ? COLORS.border : '#f7b4ae'}`,
+                        background: item.valid ? COLORS.bg : COLORS.errBg,
+                      },
+                    },
+                      h('div', null,
+                        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 3 } },
+                          item.valid
+                            ? h('span', { style: { fontSize: 11, fontWeight: 600, padding: '2px 7px', borderRadius: 999, background: COLORS.okBg, color: COLORS.ok } }, '校验通过')
+                            : h('span', { style: { fontSize: 11, fontWeight: 600, padding: '2px 7px', borderRadius: 999, background: COLORS.errBg, color: COLORS.err } }, `错误 ${item.errorCount}`),
+                          item.kind ? h('span', { style: badgeStyle(item.kind) }, KIND_META[item.kind].label) : null,
+                          h('strong', { style: { fontSize: 13 } }, item.title || item.path),
+                        ),
+                        h('div', { style: { fontSize: 11.5, color: COLORS.muted } },
+                          `${item.path} · ${item.sizeBytes} B · ${item.progressSummary || (item.errors && item.errors[0] ? item.errors[0].message : '')}`,
+                        ),
+                      ),
+                      h('div', { style: { display: 'flex', gap: 6 } },
+                        item.valid
+                          ? h('button', {
+                            type: 'button',
+                            style: btnStyle('default', false),
+                            onClick: () => { setSelectedPath(item.path); setActiveTab('canvas') },
+                          }, '打开画板')
+                          : null,
+                        item.valid
+                          ? h('button', {
+                            type: 'button',
+                            style: btnStyle('primary', exportingPath === item.path),
+                            disabled: exportingPath === item.path,
+                            onClick: () => handleExportHtml(item.path),
+                          }, exportingPath === item.path ? '导出中...' : '导出离线 HTML')
+                          : null,
+                      ),
+                    ),
+                  ),
+                ),
+            ),
+
+            h('div', {
+              style: {
+                border: `1px solid ${COLORS.border}`,
+                borderRadius: 11,
+                background: COLORS.surface,
+                padding: 16,
+              },
+            },
+              h('div', { style: { fontSize: 14, fontWeight: 700, marginBottom: 6 } }, 'Schema 与安全表达式离线校验器'),
+              h('div', { style: { fontSize: 12, color: COLORS.muted, marginBottom: 8 } }, '粘贴任意 .genui.json 文本，即时验证四类 Schema 约束、禁用代码字段检查及无 eval 数学表达式语法。'),
+              h('textarea', {
+                'aria-label': '待校验的 GenUI JSON',
+                rows: 6,
+                value: validateInput,
+                onChange: (event) => setValidateInput(event.target.value),
+                placeholder: '{"schemaVersion":"1.0","id":"demo","kind":"plotter",...}',
+                style: {
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                  fontSize: 12,
+                  padding: 10,
+                  borderRadius: 8,
+                  border: `1px solid ${COLORS.border}`,
+                  marginBottom: 8,
+                },
+              }),
+              h('button', { type: 'button', style: btnStyle('primary', false), onClick: handleValidateManual }, '运行 Schema 校验'),
+              validateReport
+                ? h('div', {
+                  style: {
+                    marginTop: 10,
+                    padding: '10px 12px',
+                    borderRadius: 8,
+                    background: validateReport.valid ? COLORS.okBg : COLORS.errBg,
+                    color: validateReport.valid ? COLORS.ok : COLORS.err,
+                    fontSize: 12.5,
+                  },
+                },
+                  validateReport.valid
+                    ? `校验通过：${validateReport.kind}「${validateReport.title}」（${validateReport.itemCount} 项）`
+                    : h('div', null,
+                      h('div', { style: { fontWeight: 600, marginBottom: 4 } }, `发现 ${(validateReport.errors || []).length} 项校验错误：`),
+                      ...(validateReport.errors || []).map((e, i) => h('div', { key: i }, `- ${e.path ? `${e.path}: ` : ''}${e.message}`)),
+                    ),
+                )
+                : null,
+            ),
+          )
+          : null,
+
+        // =====================================================================
+        // TAB 3: 技能
+        // =====================================================================
+        activeTab === 'skills'
+          ? h('div', {
+            style: {
+              border: `1px solid ${COLORS.border}`,
+              borderRadius: 11,
+              background: COLORS.surface,
+              padding: 16,
+            },
+          },
+            h('div', { style: { fontSize: 14, fontWeight: 700, marginBottom: 10 } }, '随包原创技能（Bundled Skills）'),
+            skills.length === 0
+              ? h('div', { style: { fontSize: 13, color: COLORS.muted } }, '未读取到随包技能目录。')
+              : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 } },
+                ...skills.map(skill =>
+                  h('div', {
+                    key: skill.name,
+                    style: { padding: 12, borderRadius: 9, border: `1px solid ${COLORS.border}`, background: COLORS.bg },
+                  },
+                    h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 } },
+                      h('strong', { style: { fontSize: 13.5, color: COLORS.primary } }, skill.name),
+                      h('span', { style: { fontSize: 11, color: COLORS.muted, background: COLORS.surface, border: `1px solid ${COLORS.border}`, padding: '1px 6px', borderRadius: 999 } }, skill.provider || 'genui-bundled'),
+                    ),
+                    h('div', { style: { fontSize: 12.5, color: COLORS.ink, marginBottom: 4 } }, skill.description),
+                    skill.whenToUse ? h('div', { style: { fontSize: 12, color: COLORS.muted } }, `适用时机：${skill.whenToUse}`) : null,
+                  ),
+                ),
+              ),
+            h('div', { style: { fontSize: 13, fontWeight: 600, marginBottom: 6 } }, '对话触发示例'),
+            h('ul', { style: { margin: 0, paddingLeft: 18, fontSize: 12.5, color: COLORS.muted, lineHeight: 1.75 } },
+              h('li', null, '「帮我做一个阻尼简谐振动的参数交互画板，带振幅、阻尼与频率滑块，并保存为工作区 .genui.json」'),
+              h('li', null, '「把柯西-施瓦茨不等式的证明拆成 4 步可展开推导卡，中间加 2 个自检题」'),
+              h('li', null, '「围绕线性代数特征值出 3 道随堂测验卡（单选+多选+简答），再导出成离线 HTML 讲义」'),
+            ),
+          )
+          : null,
+      )
+    }
+
+    function apply(ctx) {
+      ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
+        name: 'sidebar.panellist',
+        id: PANEL_ID,
+        order: 86,
+        label: '活页 交互教具',
+      }, GenUiIcon)), 'genui: sidebar entry')
+
+      ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
+        name: 'main',
+        key: PANEL_ID,
+      }, GenUiPanel)), 'genui: main panel')
+    }
+
+    exports.apply = apply
+    exports.inject = ['slots']
+    return module.exports
+  },
+})
