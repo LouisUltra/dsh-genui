@@ -295,4 +295,133 @@ describe('GenUI 3-tab React panel interactions', () => {
     fireEvent.change(screen.getByLabelText('选择工作区'), { target: { value: 'ws-b' } })
     await waitFor(() => expect(screen.getByText('特征值与正交矩阵概念自测')).toBeTruthy())
   })
+
+  it('injects scoped <style data-genui-styles> using --dsw-* tokens without hardcoded blue accents and cleans up on unmount', async () => {
+    installFetchMock()
+    const code = readFileSync(BUNDLE, 'utf8')
+    expect(code).toContain('--dsw-alias-button-primary-fill')
+    expect(code).toContain('--dsw-alias-brand-primary')
+    expect(code).not.toMatch(/#(?:0f4c81|1d4ed8|2563eb)/i)
+
+    const Panel = loadPanel()
+    const { unmount } = render(React.createElement(Panel))
+    await waitFor(() => expect(document.querySelector('style[data-genui-styles]')).not.toBeNull())
+    const styleEl = document.querySelector('style[data-genui-styles]')!
+    expect(styleEl.textContent).toContain('.genui-range::-webkit-slider-thumb')
+    expect(styleEl.textContent).toContain('tabular-nums')
+
+    unmount()
+    expect(document.querySelector('style[data-genui-styles]')).toBeNull()
+  })
+
+  it('supports micro-step slider buttons, per-slider reset dot, and interactive SVG crosshair hover tooltip', async () => {
+    installFetchMock()
+    const Panel = loadPanel()
+    const { container } = render(React.createElement(Panel))
+
+    await waitFor(() => expect(screen.getByTestId('slider-val-gamma')).toBeTruthy())
+    expect(screen.queryByTestId('slider-reset-gamma')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '增大 阻尼系数' }))
+    expect(screen.getByTestId('slider-val-gamma').textContent).toContain('0.25')
+    expect(screen.getByTestId('slider-reset-gamma')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: '减小 阻尼系数' }))
+    expect(screen.getByTestId('slider-val-gamma').textContent).toContain('0.2')
+    expect(screen.queryByTestId('slider-reset-gamma')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '增大 阻尼系数' }))
+    fireEvent.click(screen.getByTestId('slider-reset-gamma'))
+    expect(screen.getByTestId('slider-val-gamma').textContent).toContain('0.2')
+
+    const svg = container.querySelector('svg[role="img"]')!
+    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, right: 640, bottom: 320, width: 640, height: 320, x: 0, y: 0, toJSON: () => ({}),
+    })
+    fireEvent.mouseMove(svg, { clientX: 320, clientY: 160 })
+    expect(screen.getByTestId('plotter-crosshair')).toBeTruthy()
+    const tooltip = screen.getByTestId('plotter-hover-tooltip')
+    expect(tooltip.textContent).toContain('x =')
+    expect(tooltip.textContent).toContain('位移 x(t)')
+
+    fireEvent.mouseLeave(svg)
+    expect(screen.queryByTestId('plotter-crosshair')).toBeNull()
+    expect(screen.queryByTestId('plotter-hover-tooltip')).toBeNull()
+  })
+
+  it('shows a dismissible inline header status pill on save without a full-width top banner', async () => {
+    installFetchMock()
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '保存参数' })).toBeTruthy())
+    fireEvent.click(screen.getByRole('button', { name: '保存参数' }))
+    const pill = await screen.findByTestId('genui-status-pill')
+    expect(pill.getAttribute('role')).toBe('status')
+    expect(pill.textContent).toContain('已保存')
+
+    fireEvent.click(screen.getByRole('button', { name: '关闭提示' }))
+    expect(screen.queryByTestId('genui-status-pill')).toBeNull()
+  })
+
+  it('supports Space to flip and 1/2/3 keyboard shortcuts to rate flashcards', async () => {
+    const { calls } = installFetchMock()
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+
+    await waitFor(() => expect(screen.getByText('概率论核心定理速记卡组')).toBeTruthy())
+    fireEvent.click(screen.getByText('概率论核心定理速记卡组'))
+    await waitFor(() => expect(screen.getByText(/贝叶斯公式/)).toBeTruthy())
+
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
+    await waitFor(() => expect(screen.getByRole('button', { name: '掌握 (good)' })).toBeTruthy())
+
+    fireEvent.keyDown(window, { key: '3' })
+    await waitFor(() => expect(calls.some(c => c.url === '/api/genui/progress' && (c.body as { rating?: string })?.rating === 'good')).toBe(true))
+  })
+
+  it('ignores stale /api/genui/progress responses if the user switched widgets while saving', async () => {
+    let resolveStaleSave: ((value: Response) => void) | undefined
+    const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+      const parsed = new URL(String(input), 'http://127.0.0.1')
+      if (parsed.pathname === '/api/genui/workspaces') {
+        return new Response(JSON.stringify({ workspaces: [{ id: 'ws1', path: '/tmp/genui-demo' }] }), { status: 200 })
+      }
+      if (parsed.pathname === '/api/genui/widgets') {
+        return new Response(JSON.stringify({
+          total: 2,
+          widgets: [
+            { path: 'cauchy-schwarz.genui.json', valid: true, id: 'cauchy-schwarz', kind: 'walkthrough', title: '柯西-施瓦茨不等式（内积空间版）分步证明', itemCount: 4, progressSummary: '已展开 1/4 步', sizeBytes: 1600, errorCount: 0 },
+            { path: 'probability-deck.genui.json', valid: true, id: 'probability-deck', kind: 'flashcards', title: '概率论核心定理速记卡组', itemCount: 4, progressSummary: '未记录', sizeBytes: 1300, errorCount: 0 },
+          ],
+        }), { status: 200 })
+      }
+      if (parsed.pathname === '/api/genui/widget') {
+        const p = parsed.searchParams.get('path') ?? ''
+        return new Response(JSON.stringify({ path: p, valid: true, widget: WIDGET_MAP[p] }), { status: 200 })
+      }
+      if (parsed.pathname === '/api/genui/progress' && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => { resolveStaleSave = resolve })
+      }
+      return new Response(JSON.stringify({ examples: [], skills: [] }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+    await waitFor(() => expect(screen.getByText(/步骤 1：单独处理退化情形/)).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: '全部展开' }))
+    fireEvent.click(screen.getByText('概率论核心定理速记卡组'))
+    await waitFor(() => expect(screen.getByText(/贝叶斯公式/)).toBeTruthy())
+
+    resolveStaleSave!(new Response(JSON.stringify({
+      path: 'cauchy-schwarz.genui.json',
+      widget: EXAMPLES.walkthrough,
+      progressSummary: '已展开 4/4 步',
+    }), { status: 200 }))
+
+    await waitFor(() => expect(screen.getByTestId('genui-status-pill').textContent).toContain('4/4'))
+    expect(screen.getByText(/贝叶斯公式/)).toBeTruthy()
+  })
 })

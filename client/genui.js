@@ -10,6 +10,7 @@ window.__ModuleLoader__.load({
     const useMemo = react.useMemo
     const useCallback = react.useCallback
     const useContext = react.useContext
+    const useRef = react.useRef
 
     const PANEL_ID = 'genui'
 
@@ -263,73 +264,343 @@ window.__ModuleLoader__.load({
     }
 
     function fmtTick(v) {
+      if (!Number.isFinite(v)) return 'NaN'
       if (Math.abs(v) < 1e-9) return '0'
       const abs = Math.abs(v)
       if (abs >= 1e4 || abs < 1e-3) return v.toExponential(1)
       return Number(v.toFixed(2)).toString()
     }
 
+    function fmtCoord(v) {
+      if (!Number.isFinite(v)) return '未定义'
+      if (Math.abs(v) < 1e-9) return '0'
+      const abs = Math.abs(v)
+      if (abs >= 1e4 || abs < 1e-3) return v.toExponential(2)
+      return Number(v.toFixed(3)).toString()
+    }
+
+    function snapStep(value, min, max, step) {
+      const clamped = Math.min(max, Math.max(min, value))
+      const decimals = String(step).indexOf('.') >= 0 ? String(step).split('.')[1].length : 0
+      return Number(clamped.toFixed(Math.min(6, decimals + 2)))
+    }
+
     // =========================================================================
-    // Styling helpers & reactive light/dark theme tokens (EduWork compatible)
+    // Scoped Stylesheet Injection (Editorial Academic Workbench / 书院学术工作台)
+    // Pure textContent injection — zero unsafe markup sinks.
     // =========================================================================
+    const GENUI_CSS = `
+.genui-root {
+  font-family: var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif);
+  background: var(--dsw-alias-bg-base, var(--genui-bg-fallback));
+  color: var(--dsw-alias-label-primary, var(--genui-ink-fallback));
+}
+.genui-tabular {
+  font-variant-numeric: tabular-nums;
+}
+.genui-code {
+  font-family: var(--dsw-font-markdown-code-font-family, var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace));
+}
+.genui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  border: 1px solid var(--dsw-alias-border-l1, var(--genui-border-fallback));
+  background: var(--dsw-alias-bg-layer-1, var(--genui-surface-fallback));
+  color: var(--dsw-alias-label-primary, var(--genui-ink-fallback));
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, transform 90ms ease;
+}
+.genui-btn:hover:not(:disabled) {
+  border-color: var(--dsw-alias-border-l2, var(--genui-border-hover-fallback));
+  background: var(--dsw-alias-bg-layer-2, var(--genui-subtle-fallback));
+}
+.genui-btn:active:not(:disabled) {
+  transform: translateY(0.5px);
+}
+.genui-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+.genui-btn-primary {
+  background: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31));
+  border-color: var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31));
+  color: var(--dsw-alias-label-primary-inverted, #ffffff);
+}
+.genui-btn-primary:hover:not(:disabled) {
+  background: var(--dsw-alias-button-primary-hover, #831628);
+  border-color: var(--dsw-alias-button-primary-hover, #831628);
+}
+.genui-step-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+.genui-widget-card {
+  width: 100%;
+  text-align: left;
+  padding: 10px 11px;
+  border-radius: var(--dsw-radius-md, 10px);
+  border: 1px solid var(--dsw-alias-border-l1, var(--genui-border-fallback));
+  background: var(--dsw-alias-bg-layer-1, var(--genui-surface-fallback));
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.genui-widget-card:hover {
+  border-color: var(--dsw-alias-border-l2, var(--genui-border-hover-fallback));
+  background: var(--dsw-alias-bg-layer-2, var(--genui-subtle-fallback));
+}
+.genui-widget-card[data-selected="true"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31)) 46%, var(--dsw-alias-border-l1, var(--genui-border-fallback)));
+  background: color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31)) 7%, var(--dsw-alias-bg-layer-1, var(--genui-surface-fallback)));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31)) 32%, transparent);
+}
+.genui-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+  margin: 4px 0;
+}
+.genui-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  border: 2.5px solid var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+  cursor: grab;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.genui-range::-webkit-slider-thumb:hover {
+  transform: scale(1.1);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--dsw-alias-brand-primary, #9b1c31) 18%, transparent), 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+.genui-range:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.12);
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--dsw-alias-brand-primary, #9b1c31) 24%, transparent), 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+.genui-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  border: 2.5px solid var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.24);
+  cursor: grab;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+.genui-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: transparent;
+}
+.genui-reset-dot {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--dsw-alias-brand-primary, #9b1c31);
+  transition: transform 120ms ease, background-color 120ms ease;
+}
+.genui-reset-dot:hover {
+  background: color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31)) 14%, transparent);
+  transform: scale(1.12);
+}
+.genui-choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--dsw-radius-md, 10px);
+  border: 1px solid var(--dsw-alias-border-l1, var(--genui-border-fallback));
+  background: var(--dsw-alias-bg-layer-1, var(--genui-surface-fallback));
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.genui-choice-card:hover {
+  border-color: var(--dsw-alias-border-l2, var(--genui-border-hover-fallback));
+  background: var(--dsw-alias-bg-layer-2, var(--genui-subtle-fallback));
+}
+.genui-choice-card[data-selected="true"] {
+  border-color: color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31)) 46%, var(--dsw-alias-border-l1, var(--genui-border-fallback)));
+  background: color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31)) 7%, var(--dsw-alias-bg-layer-1, var(--genui-surface-fallback)));
+}
+.genui-flip-card {
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease, transform 140ms ease;
+}
+.genui-flip-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--dsw-elevation-soft, 0 4px 14px rgba(0, 0, 0, 0.08));
+}
+.genui-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  border: 1px solid var(--dsw-alias-border-l1, var(--genui-border-fallback));
+  background: var(--dsw-alias-bg-layer-2, var(--genui-subtle-fallback));
+  color: var(--dsw-alias-label-secondary, var(--genui-muted-fallback));
+}
+`.trim()
+
+    let styleRefCount = 0
+    function useGenUiStyles() {
+      useEffect(() => {
+        const win = hostWindow()
+        const doc = typeof document !== 'undefined' ? document : (win && win.document)
+        if (!doc || !doc.head) return undefined
+        styleRefCount += 1
+        let el = doc.head.querySelector('style[data-genui-styles]')
+        if (!el) {
+          el = doc.createElement('style')
+          el.setAttribute('data-genui-styles', 'true')
+          el.textContent = GENUI_CSS
+          doc.head.appendChild(el)
+        }
+        return () => {
+          styleRefCount = Math.max(0, styleRefCount - 1)
+          if (styleRefCount === 0) {
+            const node = doc.head.querySelector('style[data-genui-styles]')
+            if (node && node.parentNode) node.parentNode.removeChild(node)
+          }
+        }
+      }, [])
+    }
+
+    // =========================================================================
+    // Reactive Theme Tokens using EduWork's --dsw-alias-* with warm fallbacks
+    // =========================================================================
+    const BRAND_PRIMARY = 'var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31))'
+    const BRAND_HOVER = 'var(--dsw-alias-button-primary-hover, #831628)'
+    const BRAND_TEXT_INV = 'var(--dsw-alias-label-primary-inverted, #ffffff)'
+    const BRAND_LIGHT_BG = 'color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31)) 9%, transparent)'
+    const BRAND_LIGHT_BORDER = 'color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #9b1c31)) 44%, var(--dsw-alias-border-l1, #e5ddd8))'
+    const BRAND_DARK_BG = 'color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #d95b6f)) 16%, transparent)'
+    const BRAND_DARK_BORDER = 'color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dsw-alias-brand-primary, #d95b6f)) 54%, var(--dsw-alias-border-l1, #3d3337))'
+
     const LIGHT_COLORS = {
       isDark: false,
-      bg: '#f7f9fc',
-      surface: '#ffffff',
-      subtle: '#f0f4f8',
-      border: '#d6dde6',
-      ink: '#1c2430',
-      muted: '#596574',
-      primary: '#0f4c81',
-      primaryBtn: '#0f4c81',
-      primaryBg: '#e6f0fa',
-      ok: '#146c3a',
-      okBg: '#e6f6ec',
-      okBorder: '#98dfb3',
-      warn: '#8a5a00',
-      warnBg: '#fff6db',
-      warnBorder: '#f1d27c',
-      err: '#b42318',
-      errBg: '#feeceb',
-      errBorder: '#f7b4ae',
-      purple: '#6938ef',
-      purpleBg: '#f1ebfe',
-      plotBg: '#fafbfd',
-      plotGrid: '#e8edf3',
-      plotZero: '#8c959f',
-      plotAnnotation: '#57606a',
-      selectedBg: '#f2f7fc',
-      flipBackBg: '#f5f9ff',
+      bgFallback: '#fbf9f7',
+      surfaceFallback: '#ffffff',
+      subtleFallback: '#f4efec',
+      borderFallback: '#e5ddd8',
+      borderHoverFallback: '#cfc3bc',
+      inkFallback: '#241a18',
+      mutedFallback: '#6b5c58',
+      activeTintFallback: 'rgba(155, 28, 49, 0.08)',
+      bg: 'var(--dsw-alias-bg-base, #fbf9f7)',
+      surface: 'var(--dsw-alias-bg-layer-1, #ffffff)',
+      hovercard: 'var(--dsw-hovercard-bg, var(--dsw-alias-bg-layer-1, #ffffff))',
+      subtle: 'var(--dsw-alias-bg-layer-2, #f4efec)',
+      border: 'var(--dsw-alias-border-l1, #e5ddd8)',
+      borderHover: 'var(--dsw-alias-border-l2, #cfc3bc)',
+      ink: 'var(--dsw-alias-label-primary, #241a18)',
+      muted: 'var(--dsw-alias-label-secondary, #6b5c58)',
+      tertiary: 'var(--dsw-alias-label-tertiary, #8a7b77)',
+      primary: BRAND_PRIMARY,
+      primaryBtn: BRAND_PRIMARY,
+      primaryHover: BRAND_HOVER,
+      primaryInv: BRAND_TEXT_INV,
+      primaryBg: BRAND_LIGHT_BG,
+      activeBorder: BRAND_LIGHT_BORDER,
+      elevation: 'var(--dsw-elevation-soft, 0 1px 3px rgba(36, 26, 24, 0.06))',
+      ok: 'var(--dsw-alias-state-success-primary, #15803d)',
+      okBg: 'rgba(21, 128, 61, 0.10)',
+      okBorder: 'rgba(21, 128, 61, 0.30)',
+      warn: 'var(--dsw-alias-state-warning-primary, #a16207)',
+      warnBg: 'rgba(161, 98, 7, 0.10)',
+      warnBorder: 'rgba(161, 98, 7, 0.30)',
+      err: 'var(--dsw-alias-state-error-primary, #b91c1c)',
+      errBg: 'rgba(185, 28, 28, 0.09)',
+      errBorder: 'rgba(185, 28, 28, 0.28)',
+      purple: '#6d28d9',
+      purpleBg: 'rgba(109, 40, 217, 0.09)',
+      plotBg: '#fdfcfa',
+      plotGrid: '#ece6e2',
+      plotZero: '#9b8d89',
+      plotAnnotation: '#6b5c58',
+      plotInk: '#241a18',
+      plotMuted: '#6b5c58',
+      trackRest: '#e5ddd8',
+      selectedBg: BRAND_LIGHT_BG,
+      flipBackBg: 'var(--dsw-alias-bg-layer-2, #f8f3f0)',
     }
 
     const DARK_COLORS = {
       isDark: true,
-      bg: '#171314',
-      surface: '#221c1e',
-      subtle: '#2d2528',
-      border: '#3e3438',
-      ink: '#f3ecec',
-      muted: '#b5a8ab',
-      primary: '#60a5fa',
-      primaryBtn: '#2563eb',
-      primaryBg: '#1b2b42',
-      ok: '#4ade80',
-      okBg: '#132d1f',
-      okBorder: '#245c3c',
-      warn: '#fbbf24',
-      warnBg: '#332710',
-      warnBorder: '#694d18',
-      err: '#f87171',
-      errBg: '#37171a',
-      errBorder: '#732930',
-      purple: '#c084fc',
-      purpleBg: '#281c3a',
+      bgFallback: '#171314',
+      surfaceFallback: '#221c1e',
+      subtleFallback: '#2c2427',
+      borderFallback: '#3d3337',
+      borderHoverFallback: '#54474c',
+      inkFallback: '#f4eded',
+      mutedFallback: '#b7a9ac',
+      activeTintFallback: 'rgba(214, 72, 92, 0.16)',
+      bg: 'var(--dsw-alias-bg-base, #171314)',
+      surface: 'var(--dsw-alias-bg-layer-1, #221c1e)',
+      hovercard: 'var(--dsw-hovercard-bg, var(--dsw-alias-bg-layer-1, #272023))',
+      subtle: 'var(--dsw-alias-bg-layer-2, #2c2427)',
+      border: 'var(--dsw-alias-border-l1, #3d3337)',
+      borderHover: 'var(--dsw-alias-border-l2, #54474c)',
+      ink: 'var(--dsw-alias-label-primary, #f4eded)',
+      muted: 'var(--dsw-alias-label-secondary, #b7a9ac)',
+      tertiary: 'var(--dsw-alias-label-tertiary, #8f8084)',
+      primary: BRAND_PRIMARY,
+      primaryBtn: BRAND_PRIMARY,
+      primaryHover: BRAND_HOVER,
+      primaryInv: BRAND_TEXT_INV,
+      primaryBg: BRAND_DARK_BG,
+      activeBorder: BRAND_DARK_BORDER,
+      elevation: 'var(--dsw-elevation-soft, 0 2px 8px rgba(0, 0, 0, 0.28))',
+      ok: 'var(--dsw-alias-state-success-primary, #4ade80)',
+      okBg: 'rgba(74, 222, 128, 0.14)',
+      okBorder: 'rgba(74, 222, 128, 0.34)',
+      warn: 'var(--dsw-alias-state-warning-primary, #fbbf24)',
+      warnBg: 'rgba(251, 191, 36, 0.14)',
+      warnBorder: 'rgba(251, 191, 36, 0.34)',
+      err: 'var(--dsw-alias-state-error-primary, #f87171)',
+      errBg: 'rgba(248, 113, 113, 0.14)',
+      errBorder: 'rgba(248, 113, 113, 0.34)',
+      purple: '#c4b5fd',
+      purpleBg: 'rgba(196, 181, 253, 0.14)',
       plotBg: '#1b1618',
       plotGrid: '#31292c',
-      plotZero: '#7a6e72',
-      plotAnnotation: '#b5a8ab',
-      selectedBg: '#1c2a3d',
-      flipBackBg: '#1b2738',
+      plotZero: '#7d7074',
+      plotAnnotation: '#b7a9ac',
+      plotInk: '#f4eded',
+      plotMuted: '#b7a9ac',
+      trackRest: '#3d3337',
+      selectedBg: BRAND_DARK_BG,
+      flipBackBg: 'var(--dsw-alias-bg-layer-2, #2b2226)',
     }
 
     const ThemeContext = react.createContext(LIGHT_COLORS)
@@ -413,36 +684,22 @@ window.__ModuleLoader__.load({
       return { label: String(kind || '教具'), short: String(kind || '教具'), color: COLORS.muted, bg: COLORS.subtle }
     }
 
+    // Preserve Okabe-Ito colorblind-safe curve strokes on SVG plot (brightened subtly on dark canvas)
     function curveStrokeColor(hex, isDark) {
       const normalized = typeof hex === 'string' && hex.trim() ? hex.trim() : '#0072B2'
       if (!isDark) return normalized
       const lower = normalized.toLowerCase()
       if (lower === '#0072b2') return '#4ea8de'
-      if (lower === '#0f4c81') return '#60a5fa'
       if (lower === '#009e73') return '#34d399'
       if (lower === '#d55e00') return '#fb923c'
+      if (lower === '#cc79a7') return '#e895c3'
       return normalized
     }
 
     function btnStyle(COLORS, variant, disabled) {
       const base = {
-        display: 'inline-flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        padding: '6px 12px',
-        borderRadius: 7,
-        fontSize: 12.5,
-        fontWeight: 500,
         cursor: disabled ? 'not-allowed' : 'pointer',
-        opacity: disabled ? 0.55 : 1,
-        border: `1px solid ${COLORS.border}`,
-        background: COLORS.surface,
-        color: COLORS.ink,
-        lineHeight: 1.25,
-      }
-      if (variant === 'primary') {
-        return Object.assign(base, { background: COLORS.primaryBtn, borderColor: COLORS.primaryBtn, color: '#ffffff' })
+        opacity: disabled ? 0.5 : 1,
       }
       if (variant === 'ok') {
         return Object.assign(base, { background: COLORS.okBg, borderColor: COLORS.okBorder, color: COLORS.ok })
@@ -454,6 +711,10 @@ window.__ModuleLoader__.load({
         return Object.assign(base, { background: COLORS.errBg, borderColor: COLORS.errBorder, color: COLORS.err })
       }
       return base
+    }
+
+    function btnClass(variant) {
+      return variant === 'primary' ? 'genui-btn genui-btn-primary' : 'genui-btn'
     }
 
     function badgeStyle(COLORS, kind) {
@@ -493,12 +754,14 @@ window.__ModuleLoader__.load({
     }
 
     // =========================================================================
-    // Widget 1: Interactive Parameter Plotter
+    // Widget 1: Interactive Parameter Plotter with Live SVG Crosshair & Sliders
     // =========================================================================
     function PlotterView(props) {
       const COLORS = useContext(ThemeContext)
       const widget = props.widget
       const isCompact = Boolean(props.compact)
+      const svgRef = useRef(null)
+
       const initialValues = useMemo(() => {
         const next = {}
         const sliders = Array.isArray(widget.sliders) ? widget.sliders : []
@@ -514,6 +777,7 @@ window.__ModuleLoader__.load({
 
       const [values, setValues] = useState(initialValues)
       const [saving, setSaving] = useState(false)
+      const [hoverX, setHoverX] = useState(null)
 
       const compiledCurves = useMemo(() => {
         return (widget.curves || []).map(c => ({ curve: c, ast: compileMathExpr(c.expression) }))
@@ -617,6 +881,43 @@ window.__ModuleLoader__.load({
       const clipId = `genui-panel-clip-${widget.id}`
       const g = plotGeometry
 
+      // Evaluate live hover crosshair readings
+      const hoverReadout = useMemo(() => {
+        if (hoverX === null || !Number.isFinite(hoverX)) return null
+        const env = new Map()
+        Object.keys(values).forEach(k => env.set(k, values[k]))
+        env.set('x', hoverX)
+        const rows = compiledCurves.map(item => {
+          const y = runMathAst(item.ast, env)
+          const inView = Number.isFinite(y) && y >= g.yMin && y <= g.yMax
+          return {
+            id: item.curve.id,
+            label: item.curve.label,
+            color: curveStrokeColor(item.curve.color, COLORS.isDark),
+            y,
+            svgY: inView ? g.my(y) : null,
+          }
+        })
+        const svgX = g.mx(hoverX)
+        const pctX = (svgX / g.W) * 100
+        return { x: hoverX, svgX, pctX, rows }
+      }, [hoverX, values, compiledCurves, g, COLORS.isDark])
+
+      const handleSvgMove = (event) => {
+        const svg = svgRef.current
+        if (!svg) return
+        const rect = svg.getBoundingClientRect()
+        if (!rect || rect.width <= 0 || rect.height <= 0) return
+        const relX = ((event.clientX - rect.left) / rect.width) * g.W
+        const relY = ((event.clientY - rect.top) / rect.height) * g.H
+        if (relX < g.pL || relX > g.pL + g.pw || relY < g.pT || relY > g.pT + g.ph) {
+          setHoverX(null)
+          return
+        }
+        const dataX = g.xMin + ((relX - g.pL) / g.pw) * (g.xMax - g.xMin)
+        setHoverX(dataX)
+      }
+
       const handleSave = () => {
         setSaving(true)
         Promise.resolve(props.onSaveProgress({ sliderValues: values }))
@@ -629,96 +930,187 @@ window.__ModuleLoader__.load({
         setValues(defaults)
       }
 
+      const updateSlider = (slider, nextVal) => {
+        const snapped = snapStep(nextVal, slider.min, slider.max, slider.step)
+        setValues(prev => Object.assign({}, prev, { [slider.name]: snapped }))
+      }
+
+      const modifiedCount = (widget.sliders || []).filter(s => {
+        const cur = values[s.name] !== undefined ? values[s.name] : s.value
+        return Math.abs(cur - s.value) > 1e-9
+      }).length
+
       return h('div', null,
         h('div', {
           style: {
             border: `1px solid ${COLORS.border}`,
-            borderRadius: 10,
+            borderRadius: 'var(--dsw-radius-md, 10px)',
             background: COLORS.surface,
             padding: 12,
             marginBottom: 12,
+            boxShadow: COLORS.elevation,
           },
         },
-          h('svg', {
-            viewBox: `0 0 ${g.W} ${g.H}`,
-            role: 'img',
-            'aria-label': `${widget.title} 曲线画布`,
-            style: { width: '100%', height: 'auto', display: 'block' },
-          },
-            h('defs', null,
-              h('clipPath', { id: clipId },
-                h('rect', { x: g.pL, y: g.pT, width: g.pw, height: g.ph }),
+          h('div', { style: { position: 'relative' } },
+            h('svg', {
+              ref: svgRef,
+              viewBox: `0 0 ${g.W} ${g.H}`,
+              role: 'img',
+              'aria-label': `${widget.title} 曲线画布`,
+              onMouseMove: handleSvgMove,
+              onMouseLeave: () => setHoverX(null),
+              style: { width: '100%', height: 'auto', display: 'block', cursor: 'crosshair' },
+            },
+              h('defs', null,
+                h('clipPath', { id: clipId },
+                  h('rect', { x: g.pL, y: g.pT, width: g.pw, height: g.ph }),
+                ),
               ),
-            ),
-            h('rect', { x: g.pL, y: g.pT, width: g.pw, height: g.ph, fill: COLORS.plotBg, stroke: COLORS.border, strokeWidth: 1 }),
-            ...(widget.showGrid !== false ? g.xTicks.map((xt, idx) =>
-              h('line', { key: `xg-${idx}`, x1: g.mx(xt), y1: g.pT, x2: g.mx(xt), y2: g.pT + g.ph, stroke: COLORS.plotGrid, strokeWidth: 1 }),
-            ) : []),
-            ...(widget.showGrid !== false ? g.yTicks.map((yt, idx) =>
-              h('line', { key: `yg-${idx}`, x1: g.pL, y1: g.my(yt), x2: g.pL + g.pw, y2: g.my(yt), stroke: COLORS.plotGrid, strokeWidth: 1 }),
-            ) : []),
-            g.xMin < 0 && g.xMax > 0
-              ? h('line', { x1: g.mx(0), y1: g.pT, x2: g.mx(0), y2: g.pT + g.ph, stroke: COLORS.plotZero, strokeWidth: 1.2 })
-              : null,
-            g.yMin < 0 && g.yMax > 0
-              ? h('line', { x1: g.pL, y1: g.my(0), x2: g.pL + g.pw, y2: g.my(0), stroke: COLORS.plotZero, strokeWidth: 1.2 })
-              : null,
-            ...((widget.annotations || []).filter(a => a.x >= g.xMin && a.x <= g.xMax).map((ann, idx) =>
-              h('g', { key: `ann-${idx}` },
-                h('line', { x1: g.mx(ann.x), y1: g.pT, x2: g.mx(ann.x), y2: g.pT + g.ph, stroke: COLORS.plotZero, strokeDasharray: '4 3', strokeWidth: 1 }),
-                h('text', { x: g.mx(ann.x) + 4, y: g.pT + 13, fontSize: 10.5, fill: COLORS.plotAnnotation }, ann.label),
-              ),
-            )),
-            h('g', { clipPath: `url(#${clipId})` },
-              ...g.paths.map(entry =>
-                h('g', { key: entry.curve.id, 'data-curve-id': entry.curve.id },
-                  ...entry.dList.map((d, segIdx) =>
-                    h('path', {
-                      key: `${entry.curve.id}-${segIdx}`,
-                      d,
-                      fill: 'none',
-                      stroke: curveStrokeColor(entry.curve.color, COLORS.isDark),
-                      strokeWidth: 2.3,
-                      strokeLinejoin: 'round',
-                      strokeLinecap: 'round',
-                      strokeDasharray: entry.curve.dashed ? '6 4' : undefined,
-                    }),
+              h('rect', { x: g.pL, y: g.pT, width: g.pw, height: g.ph, fill: COLORS.plotBg, stroke: COLORS.border, strokeWidth: 1 }),
+              ...(widget.showGrid !== false ? g.xTicks.map((xt, idx) =>
+                h('line', { key: `xg-${idx}`, x1: g.mx(xt), y1: g.pT, x2: g.mx(xt), y2: g.pT + g.ph, stroke: COLORS.plotGrid, strokeWidth: 1 }),
+              ) : []),
+              ...(widget.showGrid !== false ? g.yTicks.map((yt, idx) =>
+                h('line', { key: `yg-${idx}`, x1: g.pL, y1: g.my(yt), x2: g.pL + g.pw, y2: g.my(yt), stroke: COLORS.plotGrid, strokeWidth: 1 }),
+              ) : []),
+              g.xMin < 0 && g.xMax > 0
+                ? h('line', { x1: g.mx(0), y1: g.pT, x2: g.mx(0), y2: g.pT + g.ph, stroke: COLORS.plotZero, strokeWidth: 1.2 })
+                : null,
+              g.yMin < 0 && g.yMax > 0
+                ? h('line', { x1: g.pL, y1: g.my(0), x2: g.pL + g.pw, y2: g.my(0), stroke: COLORS.plotZero, strokeWidth: 1.2 })
+                : null,
+              ...((widget.annotations || []).filter(a => a.x >= g.xMin && a.x <= g.xMax).map((ann, idx) =>
+                h('g', { key: `ann-${idx}` },
+                  h('line', { x1: g.mx(ann.x), y1: g.pT, x2: g.mx(ann.x), y2: g.pT + g.ph, stroke: COLORS.plotZero, strokeDasharray: '4 3', strokeWidth: 1 }),
+                  h('text', { x: g.mx(ann.x) + 4, y: g.pT + 13, fontSize: 10.5, fill: COLORS.plotAnnotation }, ann.label),
+                ),
+              )),
+              h('g', { clipPath: `url(#${clipId})` },
+                ...g.paths.map(entry =>
+                  h('g', { key: entry.curve.id, 'data-curve-id': entry.curve.id },
+                    ...entry.dList.map((d, segIdx) =>
+                      h('path', {
+                        key: `${entry.curve.id}-${segIdx}`,
+                        d,
+                        fill: 'none',
+                        stroke: curveStrokeColor(entry.curve.color, COLORS.isDark),
+                        strokeWidth: 2.3,
+                        strokeLinejoin: 'round',
+                        strokeLinecap: 'round',
+                        strokeDasharray: entry.curve.dashed ? '6 4' : undefined,
+                      }),
+                    ),
                   ),
                 ),
               ),
+              // Interactive crosshair guide + curve intersection markers
+              hoverReadout
+                ? h('g', { 'data-testid': 'plotter-crosshair', pointerEvents: 'none' },
+                  h('line', {
+                    x1: hoverReadout.svgX,
+                    y1: g.pT,
+                    x2: hoverReadout.svgX,
+                    y2: g.pT + g.ph,
+                    stroke: COLORS.primary,
+                    strokeWidth: 1.25,
+                    strokeDasharray: '3 3',
+                    opacity: 0.85,
+                  }),
+                  ...hoverReadout.rows.filter(r => r.svgY !== null).map(r =>
+                    h('circle', {
+                      key: `dot-${r.id}`,
+                      cx: hoverReadout.svgX,
+                      cy: r.svgY,
+                      r: 4.3,
+                      fill: r.color,
+                      stroke: COLORS.plotBg,
+                      strokeWidth: 2,
+                    }),
+                  ),
+                )
+                : null,
+              ...g.xTicks.map((xt, idx) =>
+                h('text', { key: `xt-${idx}`, x: g.mx(xt), y: g.pT + g.ph + 15, textAnchor: 'middle', fontSize: 10.5, fill: COLORS.plotMuted, style: { fontVariantNumeric: 'tabular-nums' } }, fmtTick(xt)),
+              ),
+              ...g.yTicks.map((yt, idx) =>
+                h('text', { key: `yt-${idx}`, x: g.pL - 7, y: g.my(yt) + 3.5, textAnchor: 'end', fontSize: 10.5, fill: COLORS.plotMuted, style: { fontVariantNumeric: 'tabular-nums' } }, fmtTick(yt)),
+              ),
+              h('text', { x: g.pL + g.pw / 2, y: g.H - 6, textAnchor: 'middle', fontSize: 11.5, fontWeight: 600, fill: COLORS.plotInk }, widget.xLabel || 'x'),
+              h('text', {
+                x: 15,
+                y: g.pT + g.ph / 2,
+                textAnchor: 'middle',
+                fontSize: 11.5,
+                fontWeight: 600,
+                fill: COLORS.plotInk,
+                transform: `rotate(-90 15 ${g.pT + g.ph / 2})`,
+              }, widget.yLabel || 'y'),
             ),
-            ...g.xTicks.map((xt, idx) =>
-              h('text', { key: `xt-${idx}`, x: g.mx(xt), y: g.pT + g.ph + 15, textAnchor: 'middle', fontSize: 10.5, fill: COLORS.muted }, fmtTick(xt)),
-            ),
-            ...g.yTicks.map((yt, idx) =>
-              h('text', { key: `yt-${idx}`, x: g.pL - 7, y: g.my(yt) + 3.5, textAnchor: 'end', fontSize: 10.5, fill: COLORS.muted }, fmtTick(yt)),
-            ),
-            h('text', { x: g.pL + g.pw / 2, y: g.H - 6, textAnchor: 'middle', fontSize: 11.5, fontWeight: 600, fill: COLORS.ink }, widget.xLabel || 'x'),
-            h('text', {
-              x: 15,
-              y: g.pT + g.ph / 2,
-              textAnchor: 'middle',
-              fontSize: 11.5,
-              fontWeight: 600,
-              fill: COLORS.ink,
-              transform: `rotate(-90 15 ${g.pT + g.ph / 2})`,
-            }, widget.yLabel || 'y'),
-          ),
-          h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 14, marginTop: 10, fontSize: 12, color: COLORS.muted } },
-            ...(widget.curves || []).map(c =>
-              h('span', { key: c.id, style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
-                h('span', {
+
+            // Live floating (x, y) hover tooltip
+            hoverReadout
+              ? h('div', {
+                'data-testid': 'plotter-hover-tooltip',
+                className: 'genui-tabular',
+                style: {
+                  position: 'absolute',
+                  top: 10,
+                  left: hoverReadout.pctX > 62 ? undefined : `calc(${Math.min(72, hoverReadout.pctX + 2).toFixed(1)}%)`,
+                  right: hoverReadout.pctX > 62 ? `calc(${Math.max(4, 100 - hoverReadout.pctX + 2).toFixed(1)}%)` : undefined,
+                  pointerEvents: 'none',
+                  background: COLORS.hovercard,
+                  border: `1px solid ${COLORS.border}`,
+                  borderRadius: 8,
+                  padding: '7px 10px',
+                  boxShadow: COLORS.elevation,
+                  fontSize: 11.5,
+                  minWidth: 145,
+                  zIndex: 2,
+                },
+              },
+                h('div', {
                   style: {
-                    display: 'inline-block',
-                    width: 14,
-                    height: 0,
-                    borderTop: `2.5px ${c.dashed ? 'dashed' : 'solid'} ${curveStrokeColor(c.color, COLORS.isDark)}`,
+                    fontWeight: 700,
+                    color: COLORS.ink,
+                    paddingBottom: 4,
+                    marginBottom: 4,
+                    borderBottom: `1px solid ${COLORS.border}`,
                   },
-                }),
-                h('strong', { style: { color: COLORS.ink, fontWeight: 600 } }, c.label),
-                h('code', { style: { fontSize: 11, background: COLORS.subtle, color: COLORS.ink, padding: '1px 5px', borderRadius: 4 } }, c.expression),
+                }, `x = ${fmtCoord(hoverReadout.x)}`),
+                ...hoverReadout.rows.map(r =>
+                  h('div', {
+                    key: `tip-${r.id}`,
+                    style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, lineHeight: 1.5 },
+                  },
+                    h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 5, color: COLORS.muted } },
+                      h('span', { style: { width: 7, height: 7, borderRadius: '50%', background: r.color, display: 'inline-block' } }),
+                      r.label,
+                    ),
+                    h('strong', { style: { color: COLORS.ink, fontWeight: 600 } }, fmtCoord(r.y)),
+                  ),
+                ),
+              )
+              : null,
+          ),
+
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10, marginTop: 10, fontSize: 12, color: COLORS.muted } },
+            h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 12 } },
+              ...(widget.curves || []).map(c =>
+                h('span', { key: c.id, style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
+                  h('span', {
+                    style: {
+                      display: 'inline-block',
+                      width: 14,
+                      height: 0,
+                      borderTop: `2.5px ${c.dashed ? 'dashed' : 'solid'} ${curveStrokeColor(c.color, COLORS.isDark)}`,
+                    },
+                  }),
+                  h('strong', { style: { color: COLORS.ink, fontWeight: 600 } }, c.label),
+                  h('code', { className: 'genui-code', style: { fontSize: 11, background: COLORS.subtle, color: COLORS.ink, padding: '1px 5px', borderRadius: 4 } }, c.expression),
+                ),
               ),
             ),
+            h('span', { style: { fontSize: 11, color: COLORS.tertiary } }, '移动鼠标查看实时 (x, y) 坐标'),
           ),
         ),
 
@@ -726,48 +1118,120 @@ window.__ModuleLoader__.load({
           ? h('div', {
             style: {
               border: `1px solid ${COLORS.border}`,
-              borderRadius: 10,
+              borderRadius: 'var(--dsw-radius-md, 10px)',
               background: COLORS.surface,
               padding: 14,
+              boxShadow: COLORS.elevation,
             },
           },
-            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 } },
-              h('span', { style: { fontSize: 13, fontWeight: 600, color: COLORS.ink } }, '实时参数滑块'),
+            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, gap: 8 } },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+                h('span', { style: { fontSize: 13, fontWeight: 600, color: COLORS.ink } }, '实时参数滑块'),
+                modifiedCount > 0
+                  ? h('span', {
+                    className: 'genui-tabular',
+                    style: {
+                      fontSize: 11,
+                      padding: '1px 7px',
+                      borderRadius: 999,
+                      background: COLORS.primaryBg,
+                      color: COLORS.primary,
+                      fontWeight: 600,
+                    },
+                  }, `已调整 ${modifiedCount} 项`)
+                  : null,
+              ),
               h('div', { style: { display: 'flex', gap: 8 } },
-                h('button', { type: 'button', style: btnStyle(COLORS, 'default', false), onClick: handleReset }, '重置默认'),
-                h('button', { type: 'button', style: btnStyle(COLORS, 'primary', saving), disabled: saving, onClick: handleSave }, saving ? '保存中...' : '保存参数'),
+                h('button', { type: 'button', className: btnClass('default'), style: btnStyle(COLORS, 'default', false), onClick: handleReset }, '重置默认'),
+                h('button', { type: 'button', className: btnClass('primary'), style: btnStyle(COLORS, 'primary', saving), disabled: saving, onClick: handleSave }, saving ? '保存中...' : '保存参数'),
               ),
             ),
-            h('div', { style: { display: 'grid', gridTemplateColumns: isCompact ? 'repeat(auto-fit, minmax(190px, 1fr))' : 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10 } },
+            h('div', {
+              style: {
+                display: 'grid',
+                gridTemplateColumns: isCompact
+                  ? 'repeat(auto-fit, minmax(195px, 1fr))'
+                  : ((widget.sliders || []).length === 2 || (widget.sliders || []).length === 4)
+                    ? 'repeat(2, minmax(0, 1fr))'
+                    : 'repeat(auto-fit, minmax(245px, 1fr))',
+                gap: 10,
+              },
+            },
               ...(widget.sliders || []).map(s => {
                 const cur = values[s.name] !== undefined ? values[s.name] : s.value
+                const span = s.max - s.min
+                const pct = span > 0 ? Math.max(0, Math.min(100, ((cur - s.min) / span) * 100)) : 0
+                const isModified = Math.abs(cur - s.value) > 1e-9
                 return h('div', {
                   key: s.name,
-                  style: { background: COLORS.bg, border: `1px solid ${COLORS.border}`, borderRadius: 8, padding: '8px 10px' },
+                  style: {
+                    background: COLORS.bg,
+                    border: `1px solid ${isModified ? COLORS.activeBorder : COLORS.border}`,
+                    borderRadius: 9,
+                    padding: '9px 11px',
+                  },
                 },
-                  h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 } },
-                    h('label', { htmlFor: `slider-${widget.id}-${s.name}`, style: { fontWeight: 600, color: COLORS.ink } }, `${s.label} (${s.name})`),
+                  h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, fontSize: 12.5, marginBottom: 6 } },
+                    h('div', { style: { display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0 } },
+                      h('label', { htmlFor: `slider-${widget.id}-${s.name}`, style: { fontWeight: 600, color: COLORS.ink } }, `${s.label} (${s.name})`),
+                      isModified
+                        ? h('button', {
+                          type: 'button',
+                          className: 'genui-reset-dot',
+                          'data-testid': `slider-reset-${s.name}`,
+                          'aria-label': `重置 ${s.label} 到默认值`,
+                          title: `已偏离默认值 ${s.value}，点击恢复`,
+                          onClick: () => updateSlider(s, s.value),
+                        }, h('span', { style: { width: 7, height: 7, borderRadius: '50%', background: COLORS.primary, display: 'block' } }))
+                        : null,
+                    ),
                     h('span', {
                       'data-testid': `slider-val-${s.name}`,
-                      style: { fontFamily: 'ui-monospace, Menlo, monospace', color: COLORS.primary, fontWeight: 600 },
+                      className: 'genui-code genui-tabular',
+                      style: {
+                        fontSize: 11.5,
+                        padding: '2px 7px',
+                        borderRadius: 6,
+                        background: COLORS.primaryBg,
+                        color: COLORS.primary,
+                        fontWeight: 600,
+                        whiteSpace: 'nowrap',
+                      },
                     }, `${cur}${s.unit ? ` ${s.unit}` : ''}`),
                   ),
-                  h('input', {
-                    id: `slider-${widget.id}-${s.name}`,
-                    type: 'range',
-                    'aria-label': `${s.label} (${s.name})`,
-                    min: s.min,
-                    max: s.max,
-                    step: s.step,
-                    value: cur,
-                    style: { width: '100%', accentColor: COLORS.primary, cursor: 'pointer' },
-                    onChange: (event) => {
-                      const nextVal = Number(event.target.value)
-                      setValues(prev => Object.assign({}, prev, { [s.name]: nextVal }))
-                    },
-                  }),
-                  h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: COLORS.muted } },
+                  h('div', { style: { display: 'flex', alignItems: 'center', gap: 7 } },
+                    h('button', {
+                      type: 'button',
+                      className: 'genui-btn genui-step-btn',
+                      'aria-label': `减小 ${s.label}`,
+                      disabled: cur <= s.min + 1e-9,
+                      onClick: () => updateSlider(s, cur - s.step),
+                    }, '−'),
+                    h('input', {
+                      id: `slider-${widget.id}-${s.name}`,
+                      className: 'genui-range',
+                      type: 'range',
+                      'aria-label': `${s.label} (${s.name})`,
+                      min: s.min,
+                      max: s.max,
+                      step: s.step,
+                      value: cur,
+                      style: {
+                        background: `linear-gradient(to right, ${COLORS.primary} 0%, ${COLORS.primary} ${pct.toFixed(1)}%, ${COLORS.trackRest} ${pct.toFixed(1)}%, ${COLORS.trackRest} 100%)`,
+                      },
+                      onChange: (event) => updateSlider(s, Number(event.target.value)),
+                    }),
+                    h('button', {
+                      type: 'button',
+                      className: 'genui-btn genui-step-btn',
+                      'aria-label': `增大 ${s.label}`,
+                      disabled: cur >= s.max - 1e-9,
+                      onClick: () => updateSlider(s, cur + s.step),
+                    }, '+'),
+                  ),
+                  h('div', { className: 'genui-tabular', style: { display: 'flex', justifyContent: 'space-between', fontSize: 10.5, color: COLORS.tertiary, marginTop: 3 } },
                     h('span', null, String(s.min)),
+                    h('span', null, `默认 ${s.value}`),
                     h('span', null, String(s.max)),
                   ),
                 )
@@ -779,7 +1243,7 @@ window.__ModuleLoader__.load({
     }
 
     // =========================================================================
-    // Widget 2: Interactive Quiz Card
+    // Widget 2: Interactive Quiz Card (Keycap Choices + Progress Bar + Drawer)
     // =========================================================================
     function gradeQuestionLocal(q, answer) {
       if (answer === undefined) return false
@@ -815,6 +1279,12 @@ window.__ModuleLoader__.load({
       }, [widget.id])
 
       const questions = widget.questions || []
+      const answeredCount = questions.filter(q => {
+        const a = answers[q.id]
+        if (q.type === 'multi') return Array.isArray(a) && a.length > 0
+        return typeof a === 'string' && a.trim().length > 0
+      }).length
+
       const gradeSummary = useMemo(() => {
         let score = 0
         let maxScore = 0
@@ -843,27 +1313,38 @@ window.__ModuleLoader__.load({
         setSubmitted(false)
       }
 
+      const completionPct = questions.length > 0 ? Math.round((answeredCount / questions.length) * 100) : 0
+
       return h('div', null,
-        submitted
-          ? h('div', {
-            style: {
-              padding: '10px 14px',
-              borderRadius: 9,
-              marginBottom: 12,
-              background: gradeSummary.passed ? COLORS.okBg : COLORS.warnBg,
-              color: gradeSummary.passed ? COLORS.ok : COLORS.warn,
-              border: `1px solid ${gradeSummary.passed ? COLORS.okBorder : COLORS.warnBorder}`,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              fontSize: 13,
-              fontWeight: 600,
-            },
+        // Quiz completion & grading progress strip
+        h('div', {
+          style: {
+            padding: '10px 12px',
+            borderRadius: 'var(--dsw-radius-md, 10px)',
+            marginBottom: 12,
+            background: submitted ? (gradeSummary.passed ? COLORS.okBg : COLORS.warnBg) : COLORS.subtle,
+            border: `1px solid ${submitted ? (gradeSummary.passed ? COLORS.okBorder : COLORS.warnBorder) : COLORS.border}`,
           },
-            h('span', null, `当前测验得分：${gradeSummary.score} / ${gradeSummary.maxScore}（${gradeSummary.percent}% · ${gradeSummary.passed ? '已达标' : '待巩固'}）`),
-            h('span', { style: { fontSize: 11.5, fontWeight: 500 } }, `及格线 ${widget.passingScore || 60}%`),
-          )
-          : null,
+        },
+          h('div', { className: 'genui-tabular', style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, fontSize: 12.5, marginBottom: 6 } },
+            submitted
+              ? h('strong', { style: { color: gradeSummary.passed ? COLORS.ok : COLORS.warn } },
+                `当前测验得分：${gradeSummary.score} / ${gradeSummary.maxScore}（${gradeSummary.percent}% · ${gradeSummary.passed ? '已达标' : '待巩固'}）`,
+              )
+              : h('span', { style: { fontWeight: 600, color: COLORS.ink } }, `答题进度：已作答 ${answeredCount} / ${questions.length} 题`),
+            h('span', { style: { fontSize: 11.5, color: COLORS.muted } }, `及格线 ${widget.passingScore || 60}%`),
+          ),
+          h('div', { style: { height: 5, borderRadius: 999, background: COLORS.border, overflow: 'hidden' } },
+            h('div', {
+              style: {
+                width: `${submitted ? gradeSummary.percent : completionPct}%`,
+                height: '100%',
+                background: submitted ? (gradeSummary.passed ? COLORS.ok : COLORS.warn) : COLORS.primary,
+                transition: 'width 180ms ease',
+              },
+            }),
+          ),
+        ),
 
         ...questions.map((q, idx) => {
           const isCorrect = submitted ? Boolean(gradeSummary.results[q.id]) : null
@@ -871,66 +1352,81 @@ window.__ModuleLoader__.load({
             key: q.id,
             style: {
               border: `1px solid ${submitted ? (isCorrect ? COLORS.okBorder : COLORS.errBorder) : COLORS.border}`,
-              borderRadius: 10,
+              borderRadius: 'var(--dsw-radius-md, 10px)',
               background: COLORS.surface,
               padding: 14,
               marginBottom: 12,
+              boxShadow: COLORS.elevation,
             },
           },
-            h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: 10, marginBottom: 8 } },
-              h('div', { style: { fontSize: 13.5, fontWeight: 600, color: COLORS.ink } }, `${idx + 1}. ${q.prompt}`),
-              h('span', { style: { fontSize: 11.5, color: COLORS.muted, whiteSpace: 'nowrap' } },
-                `${q.type === 'single' ? '单选' : q.type === 'multi' ? '多选' : '简答'} · ${q.points || 1} 分`,
-              ),
+            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 10 } },
+              h('div', { style: { fontSize: 13.5, fontWeight: 600, color: COLORS.ink, lineHeight: 1.5 } }, `${idx + 1}. ${q.prompt}`),
+              h('span', {
+                className: 'genui-tabular',
+                style: {
+                  fontSize: 11,
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  background: COLORS.subtle,
+                  color: COLORS.muted,
+                  whiteSpace: 'nowrap',
+                },
+              }, `${q.type === 'single' ? '单选' : q.type === 'multi' ? '多选' : '简答'} · ${q.points || 1} 分`),
             ),
 
             q.type === 'single'
-              ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-                ...(q.options || []).map(opt =>
-                  h('label', {
+              ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 7 } },
+                ...(q.options || []).map(opt => {
+                  const selected = answers[q.id] === opt.id
+                  return h('label', {
                     key: opt.id,
-                    style: {
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      padding: '6px 8px',
-                      borderRadius: 6,
-                      background: answers[q.id] === opt.id ? COLORS.primaryBg : COLORS.bg,
-                      cursor: 'pointer',
-                      fontSize: 13,
-                    },
+                    className: 'genui-choice-card',
+                    'data-selected': selected ? 'true' : 'false',
                   },
                     h('input', {
                       type: 'radio',
                       name: `quiz-${widget.id}-${q.id}`,
-                      checked: answers[q.id] === opt.id,
+                      checked: selected,
+                      style: { accentColor: 'var(--dsw-alias-brand-primary, #9b1c31)', marginTop: 3, flexShrink: 0 },
                       onChange: () => setAnswers(prev => Object.assign({}, prev, { [q.id]: opt.id })),
                     }),
-                    h('span', null, `${opt.id}. ${opt.text}`),
-                  ),
-                ),
+                    h('span', {
+                      style: {
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        minWidth: 22,
+                        height: 22,
+                        borderRadius: 6,
+                        fontSize: 11.5,
+                        fontWeight: 700,
+                        flexShrink: 0,
+                        background: selected ? COLORS.primaryBtn : COLORS.subtle,
+                        color: selected ? COLORS.primaryInv : COLORS.muted,
+                        border: `1px solid ${selected ? COLORS.primaryBtn : COLORS.border}`,
+                      },
+                    }, opt.id),
+                    h('span', { style: { fontSize: 13, color: COLORS.ink, lineHeight: 1.45 } },
+                      h('span', { style: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0,0,0,0)' } }, '. '),
+                      opt.text,
+                    ),
+                  )
+                }),
               )
               : q.type === 'multi'
-                ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+                ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 7 } },
                   ...(q.options || []).map(opt => {
                     const currentArr = Array.isArray(answers[q.id]) ? answers[q.id] : []
                     const checked = currentArr.indexOf(opt.id) >= 0
                     return h('label', {
                       key: opt.id,
-                      style: {
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        padding: '6px 8px',
-                        borderRadius: 6,
-                        background: checked ? COLORS.primaryBg : COLORS.bg,
-                        cursor: 'pointer',
-                        fontSize: 13,
-                      },
+                      className: 'genui-choice-card',
+                      'data-selected': checked ? 'true' : 'false',
                     },
                       h('input', {
                         type: 'checkbox',
                         checked,
+                        style: { accentColor: 'var(--dsw-alias-brand-primary, #9b1c31)', marginTop: 3, flexShrink: 0 },
                         onChange: (event) => {
                           setAnswers(prev => {
                             const set = new Set(Array.isArray(prev[q.id]) ? prev[q.id] : [])
@@ -940,7 +1436,26 @@ window.__ModuleLoader__.load({
                           })
                         },
                       }),
-                      h('span', null, `${opt.id}. ${opt.text}`),
+                      h('span', {
+                        style: {
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          minWidth: 22,
+                          height: 22,
+                          borderRadius: 6,
+                          fontSize: 11.5,
+                          fontWeight: 700,
+                          flexShrink: 0,
+                          background: checked ? COLORS.primaryBtn : COLORS.subtle,
+                          color: checked ? COLORS.primaryInv : COLORS.muted,
+                          border: `1px solid ${checked ? COLORS.primaryBtn : COLORS.border}`,
+                        },
+                      }, opt.id),
+                      h('span', { style: { fontSize: 13, color: COLORS.ink, lineHeight: 1.45 } },
+                        h('span', { style: { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0,0,0,0)' } }, '. '),
+                        opt.text,
+                      ),
                     )
                   }),
                 )
@@ -952,9 +1467,9 @@ window.__ModuleLoader__.load({
                   onChange: (event) => setAnswers(prev => Object.assign({}, prev, { [q.id]: event.target.value })),
                   style: {
                     width: '100%',
-                    maxWidth: 360,
-                    padding: '7px 10px',
-                    borderRadius: 7,
+                    maxWidth: 380,
+                    padding: '8px 11px',
+                    borderRadius: 8,
                     border: `1px solid ${COLORS.border}`,
                     background: COLORS.bg,
                     color: COLORS.ink,
@@ -963,19 +1478,21 @@ window.__ModuleLoader__.load({
                 }),
 
             q.hint
-              ? h('div', { style: { marginTop: 8 } },
+              ? h('div', { style: { marginTop: 9 } },
                 h('button', {
                   type: 'button',
+                  className: btnClass('default'),
                   style: Object.assign(btnStyle(COLORS, 'default', false), { padding: '4px 9px', fontSize: 11.5 }),
                   onClick: () => setHintsOpen(prev => Object.assign({}, prev, { [q.id]: !prev[q.id] })),
                 }, hintsOpen[q.id] ? '隐藏提示' : '查看提示'),
                 hintsOpen[q.id]
                   ? h('div', {
                     style: {
-                      marginTop: 6,
-                      padding: '7px 10px',
-                      borderRadius: 6,
+                      marginTop: 7,
+                      padding: '8px 11px',
+                      borderRadius: 8,
                       background: COLORS.warnBg,
+                      borderLeft: `3px solid ${COLORS.warn}`,
                       color: COLORS.warn,
                       fontSize: 12.5,
                     },
@@ -987,27 +1504,34 @@ window.__ModuleLoader__.load({
             submitted
               ? h('div', {
                 style: {
-                  marginTop: 8,
-                  padding: '8px 10px',
-                  borderRadius: 7,
+                  marginTop: 10,
+                  padding: '9px 12px',
+                  borderRadius: 8,
                   background: isCorrect ? COLORS.okBg : COLORS.errBg,
+                  borderLeft: `3.5px solid ${isCorrect ? COLORS.ok : COLORS.err}`,
                   color: isCorrect ? COLORS.ok : COLORS.err,
                   fontSize: 12.5,
+                  lineHeight: 1.55,
                 },
-              }, `${isCorrect ? '回答正确。' : `参考答案：${Array.isArray(q.answer) ? q.answer.join(', ') : q.answer}。`}${q.explanation}`)
+              },
+                h('div', { style: { fontWeight: 700, marginBottom: 2 } },
+                  isCorrect ? '✓ 回答正确' : `✕ 参考答案：${Array.isArray(q.answer) ? q.answer.join(', ') : q.answer}`,
+                ),
+                h('div', { style: { color: COLORS.ink } }, q.explanation),
+              )
               : null,
           )
         }),
 
         h('div', { style: { display: 'flex', gap: 8, marginTop: 4 } },
-          h('button', { type: 'button', style: btnStyle(COLORS, 'primary', saving), disabled: saving, onClick: handleSubmit }, saving ? '判分并保存中...' : '提交判分并保存'),
-          h('button', { type: 'button', style: btnStyle(COLORS, 'default', false), onClick: handleReset }, '重置作答'),
+          h('button', { type: 'button', className: btnClass('primary'), style: btnStyle(COLORS, 'primary', saving), disabled: saving, onClick: handleSubmit }, saving ? '判分并保存中...' : '提交判分并保存'),
+          h('button', { type: 'button', className: btnClass('default'), style: btnStyle(COLORS, 'default', false), onClick: handleReset }, '重置作答'),
         ),
       )
     }
 
     // =========================================================================
-    // Widget 3: Step-by-Step Proof / Derivation Walkthrough
+    // Widget 3: Step-by-Step Derivation Walkthrough (Vertical Timeline Stepper)
     // =========================================================================
     function WalkthroughView(props) {
       const COLORS = useContext(ThemeContext)
@@ -1038,103 +1562,198 @@ window.__ModuleLoader__.load({
         h('div', {
           style: {
             border: `1px solid ${COLORS.border}`,
-            borderRadius: 10,
+            borderLeft: `3.5px solid ${COLORS.purple}`,
+            borderRadius: 'var(--dsw-radius-md, 10px)',
             background: COLORS.purpleBg,
-            padding: 12,
-            marginBottom: 12,
+            padding: '11px 14px',
+            marginBottom: 14,
           },
         },
-          h('div', { style: { fontSize: 13, fontWeight: 600, color: COLORS.purple } }, `推导目标：${widget.goal}`),
+          h('div', { style: { fontSize: 13, fontWeight: 600, color: COLORS.ink } }, `推导目标：${widget.goal}`),
           Array.isArray(widget.prerequisites) && widget.prerequisites.length > 0
-            ? h('div', { style: { fontSize: 12, color: COLORS.muted, marginTop: 4 } }, `前置知识：${widget.prerequisites.join(' · ')}`)
+            ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 } },
+              h('span', { style: { fontSize: 11.5, color: COLORS.muted } }, '前置知识：'),
+              ...widget.prerequisites.map((pre, i) =>
+                h('span', {
+                  key: i,
+                  style: {
+                    fontSize: 11,
+                    padding: '1px 7px',
+                    borderRadius: 999,
+                    background: COLORS.surface,
+                    border: `1px solid ${COLORS.border}`,
+                    color: COLORS.muted,
+                  },
+                }, pre),
+              ),
+            )
             : null,
         ),
 
-        ...steps.slice(0, revealed).map((step, idx) =>
+        // Vertical timeline stepper
+        h('div', { style: { position: 'relative', paddingLeft: 32 } },
           h('div', {
-            key: step.id,
+            'aria-hidden': 'true',
             style: {
-              border: `1px solid ${COLORS.border}`,
-              borderRadius: 10,
-              background: COLORS.surface,
-              padding: 14,
-              marginBottom: 10,
+              position: 'absolute',
+              left: 11,
+              top: 14,
+              bottom: 14,
+              width: 2,
+              background: COLORS.border,
             },
-          },
-            h('div', { style: { fontSize: 13.5, fontWeight: 600, color: COLORS.ink, marginBottom: 6 } }, `步骤 ${idx + 1}：${step.title}`),
-            h('div', { style: { fontSize: 13, color: COLORS.ink, lineHeight: 1.6 } }, step.body),
-            step.formula
-              ? h('pre', {
+          }),
+
+          ...steps.slice(0, revealed).map((step, idx) =>
+            h('div', { key: step.id, style: { position: 'relative', marginBottom: 12 } },
+              h('div', {
+                className: 'genui-tabular',
                 style: {
-                  margin: '8px 0 0',
-                  padding: '9px 12px',
-                  borderRadius: 7,
-                  background: COLORS.bg,
-                  borderLeft: `3px solid ${COLORS.primary}`,
-                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                  fontSize: 12.5,
-                  whiteSpace: 'pre-wrap',
-                  overflowX: 'auto',
+                  position: 'absolute',
+                  left: -32,
+                  top: 12,
+                  width: 24,
+                  height: 24,
+                  borderRadius: '50%',
+                  background: COLORS.primaryBtn,
+                  color: COLORS.primaryInv,
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  boxShadow: `0 0 0 3px ${COLORS.surface}`,
                 },
-              }, step.formula)
-              : null,
-            step.note
-              ? h('div', {
+              }, String(idx + 1)),
+              h('div', {
                 style: {
-                  marginTop: 8,
-                  padding: '7px 10px',
-                  borderRadius: 6,
-                  background: COLORS.warnBg,
-                  color: COLORS.warn,
-                  fontSize: 12,
-                },
-              }, `要点说明：${step.note}`)
-              : null,
-            step.checkpoint
-              ? h('div', {
-                style: {
-                  marginTop: 10,
-                  paddingTop: 8,
-                  borderTop: `1px dashed ${COLORS.border}`,
+                  border: `1px solid ${COLORS.border}`,
+                  borderRadius: 'var(--dsw-radius-md, 10px)',
+                  background: COLORS.surface,
+                  padding: 14,
+                  boxShadow: COLORS.elevation,
                 },
               },
-                h('div', { style: { fontSize: 12.5, fontWeight: 600, color: COLORS.ink, marginBottom: 6 } }, `自检问题：${step.checkpoint.prompt}`),
-                h('button', {
-                  type: 'button',
-                  style: Object.assign(btnStyle(COLORS, 'default', false), { padding: '4px 10px', fontSize: 12 }),
-                  onClick: () => {
-                    const nextMap = Object.assign({}, shownCheckpoints, { [step.id]: !shownCheckpoints[step.id] })
-                    setShownCheckpoints(nextMap)
-                    if (nextMap[step.id]) persistStep(revealed, nextMap)
-                  },
-                }, shownCheckpoints[step.id] ? '收起自检解答' : '查看自检解答'),
-                shownCheckpoints[step.id]
+                h('div', { style: { fontSize: 13.5, fontWeight: 600, color: COLORS.ink, marginBottom: 6 } }, `步骤 ${idx + 1}：${step.title}`),
+                h('div', { style: { fontSize: 13, color: COLORS.ink, lineHeight: 1.65 } }, step.body),
+                step.formula
+                  ? h('pre', {
+                    className: 'genui-code',
+                    style: {
+                      margin: '9px 0 0',
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      background: COLORS.subtle,
+                      borderLeft: `3px solid ${COLORS.primary}`,
+                      color: COLORS.ink,
+                      fontSize: 12.5,
+                      whiteSpace: 'pre-wrap',
+                      overflowX: 'auto',
+                    },
+                  }, step.formula)
+                  : null,
+                step.note
                   ? h('div', {
                     style: {
-                      marginTop: 6,
-                      padding: '8px 10px',
-                      borderRadius: 6,
-                      background: COLORS.okBg,
-                      color: COLORS.ok,
-                      fontSize: 12.5,
+                      marginTop: 8,
+                      padding: '7px 10px',
+                      borderRadius: 7,
+                      background: COLORS.warnBg,
+                      color: COLORS.warn,
+                      fontSize: 12,
                     },
-                  }, step.checkpoint.answer)
+                  }, `要点说明：${step.note}`)
                   : null,
-              )
-              : null,
+                step.checkpoint
+                  ? h('div', {
+                    style: {
+                      marginTop: 10,
+                      paddingTop: 9,
+                      borderTop: `1px dashed ${COLORS.border}`,
+                    },
+                  },
+                    h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 } },
+                      h('div', { style: { fontSize: 12.5, fontWeight: 600, color: COLORS.ink } }, `自检问题：${step.checkpoint.prompt}`),
+                      shownCheckpoints[step.id]
+                        ? h('span', { style: { fontSize: 11, fontWeight: 600, color: COLORS.ok, whiteSpace: 'nowrap' } }, '✓ 已自检')
+                        : null,
+                    ),
+                    h('button', {
+                      type: 'button',
+                      className: btnClass('default'),
+                      style: Object.assign(btnStyle(COLORS, 'default', false), { padding: '4px 10px', fontSize: 12 }),
+                      onClick: () => {
+                        const nextMap = Object.assign({}, shownCheckpoints, { [step.id]: !shownCheckpoints[step.id] })
+                        setShownCheckpoints(nextMap)
+                        if (nextMap[step.id]) persistStep(revealed, nextMap)
+                      },
+                    }, shownCheckpoints[step.id] ? '收起自检解答' : '查看自检解答'),
+                    shownCheckpoints[step.id]
+                      ? h('div', {
+                        style: {
+                          marginTop: 7,
+                          padding: '8px 11px',
+                          borderRadius: 7,
+                          background: COLORS.okBg,
+                          borderLeft: `3px solid ${COLORS.ok}`,
+                          color: COLORS.ink,
+                          fontSize: 12.5,
+                        },
+                      }, step.checkpoint.answer)
+                      : null,
+                  )
+                  : null,
+              ),
+            ),
           ),
+
+          // Preview placeholder for next locked step
+          revealed < steps.length
+            ? h('div', { style: { position: 'relative', marginBottom: 12 } },
+              h('div', {
+                className: 'genui-tabular',
+                style: {
+                  position: 'absolute',
+                  left: -32,
+                  top: 8,
+                  width: 24,
+                  height: 24,
+                  borderRadius: '50%',
+                  background: COLORS.subtle,
+                  color: COLORS.muted,
+                  border: `1.5px dashed ${COLORS.border}`,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                },
+              }, String(revealed + 1)),
+              h('div', {
+                style: {
+                  padding: '10px 14px',
+                  borderRadius: 'var(--dsw-radius-md, 10px)',
+                  border: `1px dashed ${COLORS.border}`,
+                  background: COLORS.bg,
+                  color: COLORS.muted,
+                  fontSize: 12.5,
+                },
+              }, `待展开步骤：还有 ${steps.length - revealed} 步未显示`),
+            )
+            : null,
         ),
 
         revealed >= steps.length && widget.conclusion
           ? h('div', {
             style: {
-              padding: '10px 12px',
-              borderRadius: 8,
+              padding: '11px 14px',
+              borderRadius: 'var(--dsw-radius-md, 10px)',
               background: COLORS.okBg,
               color: COLORS.ok,
               border: `1px solid ${COLORS.okBorder}`,
               fontSize: 13,
-              marginBottom: 10,
+              fontWeight: 500,
+              marginBottom: 12,
             },
           }, `结论：${widget.conclusion}`)
           : null,
@@ -1143,6 +1762,7 @@ window.__ModuleLoader__.load({
           revealed < steps.length
             ? h('button', {
               type: 'button',
+              className: btnClass('primary'),
               style: btnStyle(COLORS, 'primary', false),
               onClick: () => {
                 const next = Math.min(steps.length, revealed + 1)
@@ -1154,6 +1774,7 @@ window.__ModuleLoader__.load({
           revealed < steps.length
             ? h('button', {
               type: 'button',
+              className: btnClass('default'),
               style: btnStyle(COLORS, 'default', false),
               onClick: () => {
                 setRevealed(steps.length)
@@ -1164,6 +1785,7 @@ window.__ModuleLoader__.load({
           revealed > 1
             ? h('button', {
               type: 'button',
+              className: btnClass('default'),
               style: btnStyle(COLORS, 'default', false),
               onClick: () => {
                 setRevealed(1)
@@ -1176,7 +1798,7 @@ window.__ModuleLoader__.load({
     }
 
     // =========================================================================
-    // Widget 4: Flip-Card Spaced Study Deck
+    // Widget 4: Tactile Flip-Card Study Deck + Keyboard Shortcuts (Space / 1-3)
     // =========================================================================
     function FlashcardsView(props) {
       const COLORS = useContext(ThemeContext)
@@ -1193,39 +1815,100 @@ window.__ModuleLoader__.load({
         setShowHint(false)
       }, [widget.id])
 
-      if (cards.length === 0) {
-        return h('div', { style: { color: COLORS.muted, fontSize: 13 } }, '该卡组为空。')
-      }
-
-      const card = cards[Math.min(index, cards.length - 1)]
+      const safeIdx = cards.length > 0 ? Math.min(index, cards.length - 1) : 0
+      const card = cards[safeIdx]
       const ratingsMap = (widget.progress && widget.progress.ratings) || {}
       const masteredCount = cards.filter(c => ratingsMap[c.id] && ratingsMap[c.id].rating === 'good').length
-      const currentEntry = ratingsMap[card.id]
+      const hardCount = cards.filter(c => ratingsMap[c.id] && ratingsMap[c.id].rating === 'hard').length
+      const againCount = cards.filter(c => ratingsMap[c.id] && ratingsMap[c.id].rating === 'again').length
+      const currentEntry = card ? ratingsMap[card.id] : null
 
-      const handleRate = (rating) => {
+      const handleRate = useCallback((rating) => {
+        if (!card || saving) return
         setSaving(true)
         Promise.resolve(props.onSaveProgress({ cardId: card.id, rating }))
           .then(() => {
             setFlipped(false)
             setShowHint(false)
-            if (index < cards.length - 1) setIndex(index + 1)
+            setIndex(prev => (prev < cards.length - 1 ? prev + 1 : prev))
           })
           .finally(() => setSaving(false))
+      }, [card, saving, props, cards.length])
+
+      // Keyboard shortcuts: Space flips, 1/2/3 rates when flipped, ArrowLeft/Right navigates
+      useEffect(() => {
+        const win = hostWindow()
+        if (!win || typeof win.addEventListener !== 'function' || cards.length === 0) return undefined
+        const onKeyDown = (event) => {
+          if (event.defaultPrevented) return
+          const target = event.target
+          const tag = target && target.tagName ? String(target.tagName).toUpperCase() : ''
+          if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (target && target.isContentEditable)) return
+          if (event.key === ' ' || event.code === 'Space') {
+            if (tag === 'BUTTON' || tag === 'A') return
+            event.preventDefault()
+            setFlipped(f => !f)
+          } else if (flipped && event.key === '1') {
+            event.preventDefault()
+            handleRate('again')
+          } else if (flipped && event.key === '2') {
+            event.preventDefault()
+            handleRate('hard')
+          } else if (flipped && event.key === '3') {
+            event.preventDefault()
+            handleRate('good')
+          } else if (event.key === 'ArrowLeft') {
+            setIndex(prev => (prev > 0 ? prev - 1 : prev))
+            setFlipped(false)
+            setShowHint(false)
+          } else if (event.key === 'ArrowRight') {
+            setIndex(prev => (prev < cards.length - 1 ? prev + 1 : prev))
+            setFlipped(false)
+            setShowHint(false)
+          }
+        }
+        win.addEventListener('keydown', onKeyDown)
+        return () => {
+          if (typeof win.removeEventListener === 'function') win.removeEventListener('keydown', onKeyDown)
+        }
+      }, [cards.length, flipped, handleRate])
+
+      if (!card) {
+        return h('div', { style: { color: COLORS.muted, fontSize: 13 } }, '该卡组为空。')
       }
 
+      const summaryPill = (label, color, bg) => h('span', {
+        className: 'genui-tabular',
+        style: {
+          fontSize: 11.5,
+          fontWeight: 600,
+          padding: '2px 8px',
+          borderRadius: 999,
+          color,
+          background: bg,
+        },
+      }, label)
+
       return h('div', null,
+        // Mastery summary pills + progress bar
         h('div', {
           style: {
             display: 'flex',
+            flexWrap: 'wrap',
             justifyContent: 'space-between',
             alignItems: 'center',
+            gap: 8,
             marginBottom: 8,
             fontSize: 12.5,
             color: COLORS.muted,
           },
         },
-          h('span', null, `卡片 ${index + 1} / ${cards.length}${card.tag ? ` · ${card.tag}` : ''}`),
-          h('span', { style: { fontWeight: 600, color: COLORS.ok } }, `已掌握 ${masteredCount} / ${cards.length}`),
+          h('span', { className: 'genui-tabular' }, `卡片 ${safeIdx + 1} / ${cards.length}${card.tag ? ` · ${card.tag}` : ''}`),
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
+            summaryPill(`已掌握 ${masteredCount} / ${cards.length}`, COLORS.ok, COLORS.okBg),
+            hardCount > 0 ? summaryPill(`困难 ${hardCount}`, COLORS.warn, COLORS.warnBg) : null,
+            againCount > 0 ? summaryPill(`需重练 ${againCount}`, COLORS.err, COLORS.errBg) : null,
+          ),
         ),
 
         h('div', {
@@ -1242,7 +1925,7 @@ window.__ModuleLoader__.load({
               width: `${Math.round((masteredCount / cards.length) * 100)}%`,
               height: '100%',
               background: COLORS.ok,
-              transition: 'width 150ms ease',
+              transition: 'width 180ms ease',
             },
           }),
         ),
@@ -1250,6 +1933,8 @@ window.__ModuleLoader__.load({
         h('div', {
           role: 'button',
           tabIndex: 0,
+          className: 'genui-flip-card',
+          'data-flipped': flipped ? 'true' : 'false',
           'aria-label': flipped ? '卡片背面，点击翻回正面' : '卡片正面，点击翻转查看背面',
           onClick: () => setFlipped(!flipped),
           onKeyDown: (event) => {
@@ -1259,11 +1944,13 @@ window.__ModuleLoader__.load({
             }
           },
           style: {
-            minHeight: 165,
-            border: `1.5px solid ${flipped ? COLORS.primary : COLORS.border}`,
-            borderRadius: 12,
+            position: 'relative',
+            minHeight: 185,
+            border: `1.5px solid ${flipped ? COLORS.activeBorder : COLORS.border}`,
+            borderTop: `3.5px solid ${flipped ? COLORS.primary : COLORS.border}`,
+            borderRadius: 'var(--dsw-radius-lg, 14px)',
             background: flipped ? COLORS.flipBackBg : COLORS.surface,
-            padding: '24px 20px',
+            padding: '28px 22px',
             display: 'flex',
             flexDirection: 'column',
             justifyContent: 'center',
@@ -1271,16 +1958,25 @@ window.__ModuleLoader__.load({
             textAlign: 'center',
             cursor: 'pointer',
             marginBottom: 12,
+            boxShadow: COLORS.elevation,
           },
         },
-          h('div', { style: { fontSize: 11.5, color: COLORS.muted, marginBottom: 8 } },
-            flipped ? '背面答案（点击翻回正面）' : '正面提问（点击翻转查看答案）',
-          ),
-          h('div', { style: { fontSize: 15.5, fontWeight: 600, color: COLORS.ink, lineHeight: 1.55, whiteSpace: 'pre-wrap' } },
+          h('div', {
+            style: {
+              fontSize: 11,
+              fontWeight: 600,
+              padding: '2px 8px',
+              borderRadius: 999,
+              background: flipped ? COLORS.primaryBg : COLORS.subtle,
+              color: flipped ? COLORS.primary : COLORS.muted,
+              marginBottom: 12,
+            },
+          }, flipped ? '背面解析（点击或按 Space 翻回）' : '正面提问（点击或按 Space 翻转）'),
+          h('div', { style: { fontSize: 15.5, fontWeight: 600, color: COLORS.ink, lineHeight: 1.6, whiteSpace: 'pre-wrap', maxWidth: 560 } },
             flipped ? card.back : card.front,
           ),
           currentEntry
-            ? h('div', { style: { marginTop: 10, fontSize: 11.5, color: COLORS.muted } },
+            ? h('div', { className: 'genui-tabular', style: { marginTop: 12, fontSize: 11.5, color: COLORS.muted } },
               `上次自评：${currentEntry.rating} · 复习 ${currentEntry.reviews} 次 · 下次间隔 ${currentEntry.nextIntervalDays} 天`,
             )
             : null,
@@ -1290,11 +1986,12 @@ window.__ModuleLoader__.load({
           ? h('div', { style: { marginBottom: 10 } },
             h('button', {
               type: 'button',
+              className: btnClass('default'),
               style: Object.assign(btnStyle(COLORS, 'default', false), { padding: '4px 10px', fontSize: 12 }),
               onClick: () => setShowHint(!showHint),
             }, showHint ? '隐藏提示' : '查看提示'),
             showHint
-              ? h('div', { style: { marginTop: 6, padding: '7px 10px', borderRadius: 6, background: COLORS.warnBg, color: COLORS.warn, fontSize: 12.5 } }, card.hint)
+              ? h('div', { style: { marginTop: 6, padding: '7px 10px', borderRadius: 7, background: COLORS.warnBg, color: COLORS.warn, fontSize: 12.5 } }, card.hint)
               : null,
           )
           : null,
@@ -1302,20 +1999,24 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 10 } },
           h('button', {
             type: 'button',
-            style: btnStyle(COLORS, 'default', index === 0),
-            disabled: index === 0,
-            onClick: () => { setIndex(index - 1); setFlipped(false); setShowHint(false) },
+            className: btnClass('default'),
+            style: btnStyle(COLORS, 'default', safeIdx === 0),
+            disabled: safeIdx === 0,
+            onClick: () => { setIndex(safeIdx - 1); setFlipped(false); setShowHint(false) },
           }, '上一张'),
           h('button', {
             type: 'button',
+            className: btnClass('primary'),
+            'aria-keyshortcuts': 'Space',
             style: btnStyle(COLORS, 'primary', false),
             onClick: () => setFlipped(!flipped),
-          }, flipped ? '翻回正面' : '翻转卡片'),
+          }, flipped ? '翻回正面' : '翻转卡片', h('kbd', { className: 'genui-kbd', 'aria-hidden': 'true', style: { background: 'rgba(255,255,255,0.18)', borderColor: 'rgba(255,255,255,0.28)', color: COLORS.primaryInv } }, 'Space')),
           h('button', {
             type: 'button',
-            style: btnStyle(COLORS, 'default', index >= cards.length - 1),
-            disabled: index >= cards.length - 1,
-            onClick: () => { setIndex(index + 1); setFlipped(false); setShowHint(false) },
+            className: btnClass('default'),
+            style: btnStyle(COLORS, 'default', safeIdx >= cards.length - 1),
+            disabled: safeIdx >= cards.length - 1,
+            onClick: () => { setIndex(safeIdx + 1); setFlipped(false); setShowHint(false) },
           }, '下一张'),
         ),
 
@@ -1327,15 +2028,15 @@ window.__ModuleLoader__.load({
               gap: 8,
               alignItems: 'center',
               padding: '10px 12px',
-              borderRadius: 9,
+              borderRadius: 'var(--dsw-radius-md, 10px)',
               background: COLORS.bg,
               border: `1px solid ${COLORS.border}`,
             },
           },
             h('span', { style: { fontSize: 12.5, color: COLORS.muted } }, '记录本卡掌握度：'),
-            h('button', { type: 'button', style: btnStyle(COLORS, 'err', saving), disabled: saving, onClick: () => handleRate('again') }, '重来 (again)'),
-            h('button', { type: 'button', style: btnStyle(COLORS, 'warn', saving), disabled: saving, onClick: () => handleRate('hard') }, '困难 (hard)'),
-            h('button', { type: 'button', style: btnStyle(COLORS, 'ok', saving), disabled: saving, onClick: () => handleRate('good') }, '掌握 (good)'),
+            h('button', { type: 'button', className: btnClass('default'), 'aria-keyshortcuts': '1', style: btnStyle(COLORS, 'err', saving), disabled: saving, onClick: () => handleRate('again') }, '重来 (again)', h('kbd', { className: 'genui-kbd', 'aria-hidden': 'true' }, '1')),
+            h('button', { type: 'button', className: btnClass('default'), 'aria-keyshortcuts': '2', style: btnStyle(COLORS, 'warn', saving), disabled: saving, onClick: () => handleRate('hard') }, '困难 (hard)', h('kbd', { className: 'genui-kbd', 'aria-hidden': 'true' }, '2')),
+            h('button', { type: 'button', className: btnClass('default'), 'aria-keyshortcuts': '3', style: btnStyle(COLORS, 'ok', saving), disabled: saving, onClick: () => handleRate('good') }, '掌握 (good)', h('kbd', { className: 'genui-kbd', 'aria-hidden': 'true' }, '3')),
           )
           : null,
       )
@@ -1345,6 +2046,7 @@ window.__ModuleLoader__.load({
     // Main 3-Tab GenUI Panel
     // =========================================================================
     function GenUiPanel() {
+      useGenUiStyles()
       const isDark = useDarkMode()
       const isCompact = useCompactLayout()
       const COLORS = isDark ? DARK_COLORS : LIGHT_COLORS
@@ -1357,6 +2059,8 @@ window.__ModuleLoader__.load({
       const [widgets, setWidgets] = useState([])
       const [kindFilter, setKindFilter] = useState('all')
       const [selectedPath, setSelectedPath] = useState('')
+      const selectedPathRef = useRef('')
+      selectedPathRef.current = selectedPath
       const [activeWidget, setActiveWidget] = useState(null)
       const [activeErrors, setActiveErrors] = useState([])
       const [examples, setExamples] = useState([])
@@ -1374,7 +2078,6 @@ window.__ModuleLoader__.load({
         return `${urlPath}${sep}workspace=${encodeURIComponent(workspaceId)}`
       }, [workspaceId])
 
-      // Load workspaces, examples, and bundled skills on mount
       useEffect(() => {
         let alive = true
         fetch('/api/genui/workspaces')
@@ -1461,11 +2164,12 @@ window.__ModuleLoader__.load({
       }, [selectedPath, withWs])
 
       const handleSaveProgress = (payload) => {
-        if (!selectedPath) return Promise.resolve()
+        const reqPath = selectedPathRef.current
+        if (!reqPath) return Promise.resolve()
         return fetch(withWs('/api/genui/progress'), {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(Object.assign({ path: selectedPath }, payload)),
+          body: JSON.stringify(Object.assign({ path: reqPath }, payload)),
         })
           .then(res => res.json())
           .then(data => {
@@ -1473,13 +2177,13 @@ window.__ModuleLoader__.load({
               setNotice({ tone: 'err', text: data.error })
               return
             }
-            if (data.widget) setActiveWidget(data.widget)
+            if (data.widget && selectedPathRef.current === reqPath) setActiveWidget(data.widget)
             setWidgets(prev => prev.map(row => (
-              row.path === selectedPath
+              row.path === reqPath
                 ? Object.assign({}, row, { progressSummary: data.progressSummary || row.progressSummary })
                 : row
             )))
-            setNotice({ tone: 'ok', text: `已保存学习进度：${data.progressSummary || '完成'}` })
+            setNotice({ tone: 'ok', text: `✓ 已保存学习进度：${data.progressSummary || '完成'}` })
           })
           .catch(error => setNotice({ tone: 'err', text: `保存进度失败：${String(error)}` }))
       }
@@ -1496,7 +2200,7 @@ window.__ModuleLoader__.load({
             if (data.error) {
               setNotice({ tone: 'err', text: data.error })
             } else {
-              setNotice({ tone: 'ok', text: `已导出离线交互讲义：${data.output}（${data.sizeBytes} 字节，零外链 / 无 eval）` })
+              setNotice({ tone: 'ok', text: `✓ 已导出离线交互讲义：${data.output}（${data.sizeBytes} B）` })
             }
           })
           .catch(error => setNotice({ tone: 'err', text: `导出失败：${String(error)}` }))
@@ -1515,7 +2219,7 @@ window.__ModuleLoader__.load({
               setNotice({ tone: 'err', text: data.error })
               return
             }
-            setNotice({ tone: 'ok', text: `已导入示例教具到工作区：${data.path}` })
+            setNotice({ tone: 'ok', text: `✓ 已导入示例教具到工作区：${data.path}` })
             loadWidgets(data.path)
           })
           .catch(error => setNotice({ tone: 'err', text: `导入示例失败：${String(error)}` }))
@@ -1549,14 +2253,15 @@ window.__ModuleLoader__.load({
           'aria-selected': active,
           onClick: () => setActiveTab(id),
           style: {
-            padding: isCompact ? '6px 10px' : '7px 14px',
-            borderRadius: 8,
+            padding: isCompact ? '6px 10px' : '6px 13px',
+            borderRadius: 7,
             border: 'none',
             cursor: 'pointer',
             fontSize: isCompact ? 12.5 : 13,
             fontWeight: active ? 600 : 500,
             background: active ? COLORS.primaryBtn : 'transparent',
-            color: active ? '#ffffff' : COLORS.muted,
+            color: active ? COLORS.primaryInv : COLORS.muted,
+            transition: 'background-color 140ms ease, color 140ms ease',
           },
         }, label)
       }
@@ -1565,18 +2270,24 @@ window.__ModuleLoader__.load({
 
       return h(ThemeContext.Provider, { value: COLORS },
         h('div', {
+          className: 'genui-root',
           'data-genui-theme': COLORS.isDark ? 'dark' : 'light',
           style: {
             height: '100%',
             overflowY: 'auto',
-            background: COLORS.bg,
-            color: COLORS.ink,
-            fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif',
             padding: isCompact ? 12 : 16,
             boxSizing: 'border-box',
+            '--genui-bg-fallback': COLORS.bgFallback,
+            '--genui-surface-fallback': COLORS.surfaceFallback,
+            '--genui-subtle-fallback': COLORS.subtleFallback,
+            '--genui-border-fallback': COLORS.borderFallback,
+            '--genui-border-hover-fallback': COLORS.borderHoverFallback,
+            '--genui-ink-fallback': COLORS.inkFallback,
+            '--genui-muted-fallback': COLORS.mutedFallback,
+            '--genui-active-tint-fallback': COLORS.activeTintFallback,
           },
         },
-        // Header Bar
+        // Header Bar with inline non-layout-shifting status pill
         h('div', {
           style: {
             display: 'flex',
@@ -1584,17 +2295,58 @@ window.__ModuleLoader__.load({
             justifyContent: 'space-between',
             alignItems: 'center',
             gap: 10,
-            padding: isCompact ? '10px 12px' : '12px 16px',
-            borderRadius: 11,
+            padding: isCompact ? '10px 12px' : '11px 16px',
+            borderRadius: 'var(--dsw-radius-lg, 14px)',
             background: COLORS.surface,
             border: `1px solid ${COLORS.border}`,
+            boxShadow: COLORS.elevation,
             marginBottom: 12,
           },
         },
-          h('div', null,
-            h('div', { style: { fontSize: 15.5, fontWeight: 700, color: COLORS.ink } }, '活页 交互教具（GenUI）'),
-            h('div', { style: { fontSize: 12, color: COLORS.muted, marginTop: 2 } }, '声明式 JSON 交互画板 · 零 eval 数学解析 · 离线 HTML 讲义导出'),
+          h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, minWidth: 0 } },
+            h('div', null,
+              h('div', { style: { fontSize: 15.5, fontWeight: 700, color: COLORS.ink, letterSpacing: '-0.01em' } }, '活页 交互教具（GenUI）'),
+              h('div', { style: { fontSize: 11.5, color: COLORS.muted, marginTop: 2 } }, '声明式 JSON 交互画板 · 零 eval 数学解析 · 离线 HTML 讲义导出'),
+            ),
+            notice
+              ? h('span', {
+                role: 'status',
+                'data-testid': 'genui-status-pill',
+                title: notice.text,
+                style: {
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  maxWidth: isCompact ? 260 : 380,
+                  padding: '4px 10px',
+                  borderRadius: 999,
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  background: notice.tone === 'ok' ? COLORS.okBg : COLORS.errBg,
+                  color: notice.tone === 'ok' ? COLORS.ok : COLORS.err,
+                  border: `1px solid ${notice.tone === 'ok' ? COLORS.okBorder : COLORS.errBorder}`,
+                },
+              },
+                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, notice.text),
+                h('button', {
+                  type: 'button',
+                  'aria-label': '关闭提示',
+                  onClick: () => setNotice(null),
+                  style: {
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'inherit',
+                    cursor: 'pointer',
+                    padding: 0,
+                    fontSize: 12,
+                    lineHeight: 1,
+                    opacity: 0.75,
+                  },
+                }, '×'),
+              )
+              : null,
           ),
+
           h('div', { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 } },
             workspaces.length > 1
               ? h('select', {
@@ -1603,7 +2355,7 @@ window.__ModuleLoader__.load({
                 onChange: (event) => setWorkspaceId(event.target.value),
                 style: {
                   padding: '6px 8px',
-                  borderRadius: 7,
+                  borderRadius: 8,
                   border: `1px solid ${COLORS.border}`,
                   background: COLORS.bg,
                   color: COLORS.ink,
@@ -1617,13 +2369,13 @@ window.__ModuleLoader__.load({
             h('div', {
               role: 'tablist',
               'aria-label': '活页功能页签',
-              style: { display: 'inline-flex', gap: 4, background: COLORS.subtle, padding: 3, borderRadius: 9 },
+              style: { display: 'inline-flex', gap: 3, background: COLORS.subtle, padding: 3, borderRadius: 9, border: `1px solid ${COLORS.border}` },
             },
               tabButton('canvas', '交互画板'),
               tabButton('export', '导出与校验'),
               tabButton('skills', '技能'),
             ),
-            h('button', { type: 'button', style: btnStyle(COLORS, 'default', loadingList), onClick: () => loadWidgets() }, loadingList ? '刷新中' : '刷新'),
+            h('button', { type: 'button', className: btnClass('default'), style: btnStyle(COLORS, 'default', loadingList), onClick: () => loadWidgets() }, loadingList ? '刷新中' : '刷新'),
           ),
         ),
 
@@ -1632,7 +2384,7 @@ window.__ModuleLoader__.load({
             role: 'status',
             style: {
               padding: '9px 12px',
-              borderRadius: 8,
+              borderRadius: 'var(--dsw-radius-md, 10px)',
               marginBottom: 12,
               fontSize: 12.5,
               background: COLORS.warnBg,
@@ -1642,47 +2394,22 @@ window.__ModuleLoader__.load({
           }, '当前已打开多个工作区，请先在右上角选择要浏览的工作区；活页 GenUI 不会默认读写未选中的目录。')
           : null,
 
-        // Status banner
-        notice
-          ? h('div', {
-            role: 'status',
-            style: {
-              padding: '8px 12px',
-              borderRadius: 8,
-              marginBottom: 12,
-              fontSize: 12.5,
-              background: notice.tone === 'ok' ? COLORS.okBg : COLORS.errBg,
-              color: notice.tone === 'ok' ? COLORS.ok : COLORS.err,
-              border: `1px solid ${notice.tone === 'ok' ? COLORS.okBorder : COLORS.errBorder}`,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-            },
-          },
-            h('span', null, notice.text),
-            h('button', {
-              type: 'button',
-              onClick: () => setNotice(null),
-              style: { border: 'none', background: 'transparent', color: 'inherit', cursor: 'pointer', fontSize: 12 },
-            }, '关闭'),
-          )
-          : null,
-
         // =====================================================================
         // TAB 1: 交互画板
         // =====================================================================
         activeTab === 'canvas'
-          ? h('div', { style: { display: 'grid', gridTemplateColumns: isCompact ? 'minmax(185px, 208px) 1fr' : 'minmax(210px, 250px) 1fr', gap: isCompact ? 10 : 14, alignItems: 'start' } },
+          ? h('div', { style: { display: 'grid', gridTemplateColumns: isCompact ? 'minmax(188px, 210px) 1fr' : 'minmax(215px, 252px) 1fr', gap: isCompact ? 10 : 14, alignItems: 'start' } },
             // Left Widget List
             h('div', {
               style: {
                 border: `1px solid ${COLORS.border}`,
-                borderRadius: 11,
+                borderRadius: 'var(--dsw-radius-lg, 14px)',
                 background: COLORS.surface,
+                boxShadow: COLORS.elevation,
                 padding: isCompact ? 10 : 12,
               },
             },
-              h('div', { style: { fontSize: 12.5, fontWeight: 600, marginBottom: 8 } }, `工作区教具（${widgets.length}）`),
+              h('div', { className: 'genui-tabular', style: { fontSize: 12.5, fontWeight: 600, marginBottom: 8, color: COLORS.ink } }, `工作区教具（${widgets.length}）`),
               h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 10 } },
                 ...['all', 'plotter', 'quiz', 'walkthrough', 'flashcards'].map(k => {
                   const active = kindFilter === k
@@ -1694,7 +2421,7 @@ window.__ModuleLoader__.load({
                     style: {
                       padding: '3px 8px',
                       borderRadius: 999,
-                      border: `1px solid ${active ? COLORS.primary : COLORS.border}`,
+                      border: `1px solid ${active ? COLORS.activeBorder : COLORS.border}`,
                       background: active ? COLORS.primaryBg : COLORS.surface,
                       color: active ? COLORS.primary : COLORS.muted,
                       fontSize: 11.5,
@@ -1712,26 +2439,20 @@ window.__ModuleLoader__.load({
                     return h('button', {
                       key: item.path,
                       type: 'button',
+                      className: 'genui-widget-card',
+                      'data-selected': selected ? 'true' : 'false',
                       onClick: () => setSelectedPath(item.path),
-                      style: {
-                        textAlign: 'left',
-                        padding: '9px 10px',
-                        borderRadius: 8,
-                        border: `1.5px solid ${selected ? COLORS.primary : COLORS.border}`,
-                        background: selected ? COLORS.selectedBg : COLORS.surface,
-                        cursor: 'pointer',
-                      },
                     },
                       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 } },
                         item.valid && item.kind
                           ? h('span', { style: badgeStyle(COLORS, item.kind) }, kindMeta(COLORS, item.kind).label)
                           : h('span', { style: { fontSize: 11, color: COLORS.err, fontWeight: 600 } }, '格式错误'),
                         item.itemCount !== undefined
-                          ? h('span', { style: { fontSize: 11, color: COLORS.muted } }, `${item.itemCount} 项`)
+                          ? h('span', { className: 'genui-tabular', style: { fontSize: 11, color: COLORS.muted } }, `${item.itemCount} 项`)
                           : null,
                       ),
-                      h('div', { style: { fontSize: 13, fontWeight: 600, color: COLORS.ink, marginBottom: 2 } }, item.title || item.path),
-                      h('div', { style: { fontSize: 11, color: COLORS.muted, wordBreak: 'break-all' } }, item.progressSummary || item.path),
+                      h('div', { style: { fontSize: 13, fontWeight: 600, color: COLORS.ink, marginBottom: 2, lineHeight: 1.35 } }, item.title || item.path),
+                      h('div', { className: 'genui-tabular', style: { fontSize: 11, color: COLORS.muted, wordBreak: 'break-all' } }, item.progressSummary || item.path),
                     )
                   }),
                 ),
@@ -1744,6 +2465,7 @@ window.__ModuleLoader__.load({
                       h('button', {
                         key: ex.id,
                         type: 'button',
+                        className: btnClass('default'),
                         onClick: () => handleSeedExample(ex.id),
                         style: Object.assign(btnStyle(COLORS, 'default', false), { padding: '3px 7px', fontSize: 11 }),
                       }, `+ ${kindMeta(COLORS, ex.kind).short}`),
@@ -1757,8 +2479,9 @@ window.__ModuleLoader__.load({
             h('div', {
               style: {
                 border: `1px solid ${COLORS.border}`,
-                borderRadius: 11,
+                borderRadius: 'var(--dsw-radius-lg, 14px)',
                 background: COLORS.surface,
+                boxShadow: COLORS.elevation,
                 padding: isCompact ? 12 : 16,
                 minHeight: 360,
                 minWidth: 0,
@@ -1779,16 +2502,17 @@ window.__ModuleLoader__.load({
                     },
                   },
                     h('div', null,
-                      h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 4 } },
+                      h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginBottom: 5 } },
                         h('span', { style: badgeStyle(COLORS, activeWidget.kind) }, kindMeta(COLORS, activeWidget.kind).label),
-                        activeWidget.subject ? h('span', { style: { fontSize: 11.5, color: COLORS.muted, background: COLORS.subtle, padding: '2px 7px', borderRadius: 999 } }, activeWidget.subject) : null,
-                        h('code', { style: { fontSize: 11, color: COLORS.muted } }, selectedPath),
+                        activeWidget.subject ? h('span', { style: { fontSize: 11.5, color: COLORS.muted, background: COLORS.subtle, padding: '2px 8px', borderRadius: 999 } }, activeWidget.subject) : null,
+                        h('code', { className: 'genui-code', style: { fontSize: 11, color: COLORS.tertiary } }, selectedPath),
                       ),
-                      h('div', { style: { fontSize: 16.5, fontWeight: 700, color: COLORS.ink } }, activeWidget.title),
+                      h('div', { style: { fontSize: 16.5, fontWeight: 700, color: COLORS.ink, letterSpacing: '-0.01em' } }, activeWidget.title),
                       activeWidget.description ? h('div', { style: { fontSize: 12.5, color: COLORS.muted, marginTop: 3 } }, activeWidget.description) : null,
                     ),
                     h('button', {
                       type: 'button',
+                      className: btnClass('default'),
                       style: btnStyle(COLORS, 'default', exportingPath === selectedPath),
                       disabled: exportingPath === selectedPath,
                       onClick: () => handleExportHtml(selectedPath),
@@ -1800,7 +2524,7 @@ window.__ModuleLoader__.load({
                   activeWidget.kind === 'flashcards' ? h(FlashcardsView, { key: activeWidget.id, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
                 )
                 : activeErrors.length > 0
-                  ? h('div', { style: { padding: 12, borderRadius: 8, background: COLORS.errBg, color: COLORS.err } },
+                  ? h('div', { style: { padding: 12, borderRadius: 9, background: COLORS.errBg, color: COLORS.err, border: `1px solid ${COLORS.errBorder}` } },
                     h('div', { style: { fontWeight: 600, marginBottom: 6 } }, `教具 ${selectedPath} 未通过 Schema 校验：`),
                     ...activeErrors.map((err, i) => h('div', { key: i, style: { fontSize: 12.5 } }, `- ${err.path ? `${err.path}: ` : ''}${err.message}`)),
                   )
@@ -1820,8 +2544,9 @@ window.__ModuleLoader__.load({
             h('div', {
               style: {
                 border: `1px solid ${COLORS.border}`,
-                borderRadius: 11,
+                borderRadius: 'var(--dsw-radius-lg, 14px)',
                 background: COLORS.surface,
+                boxShadow: COLORS.elevation,
                 padding: 16,
               },
             },
@@ -1839,7 +2564,7 @@ window.__ModuleLoader__.load({
                         alignItems: 'center',
                         gap: 10,
                         padding: '10px 12px',
-                        borderRadius: 8,
+                        borderRadius: 'var(--dsw-radius-md, 10px)',
                         border: `1px solid ${item.valid ? COLORS.border : COLORS.errBorder}`,
                         background: item.valid ? COLORS.bg : COLORS.errBg,
                       },
@@ -1852,7 +2577,7 @@ window.__ModuleLoader__.load({
                           item.kind ? h('span', { style: badgeStyle(COLORS, item.kind) }, kindMeta(COLORS, item.kind).label) : null,
                           h('strong', { style: { fontSize: 13 } }, item.title || item.path),
                         ),
-                        h('div', { style: { fontSize: 11.5, color: COLORS.muted } },
+                        h('div', { className: 'genui-tabular', style: { fontSize: 11.5, color: COLORS.muted } },
                           `${item.path} · ${item.sizeBytes} B · ${item.progressSummary || (item.errors && item.errors[0] ? item.errors[0].message : '')}`,
                         ),
                       ),
@@ -1860,6 +2585,7 @@ window.__ModuleLoader__.load({
                         item.valid
                           ? h('button', {
                             type: 'button',
+                            className: btnClass('default'),
                             style: btnStyle(COLORS, 'default', false),
                             onClick: () => { setSelectedPath(item.path); setActiveTab('canvas') },
                           }, '打开画板')
@@ -1867,6 +2593,7 @@ window.__ModuleLoader__.load({
                         item.valid
                           ? h('button', {
                             type: 'button',
+                            className: btnClass('primary'),
                             style: btnStyle(COLORS, 'primary', exportingPath === item.path),
                             disabled: exportingPath === item.path,
                             onClick: () => handleExportHtml(item.path),
@@ -1881,8 +2608,9 @@ window.__ModuleLoader__.load({
             h('div', {
               style: {
                 border: `1px solid ${COLORS.border}`,
-                borderRadius: 11,
+                borderRadius: 'var(--dsw-radius-lg, 14px)',
                 background: COLORS.surface,
+                boxShadow: COLORS.elevation,
                 padding: 16,
               },
             },
@@ -1890,6 +2618,7 @@ window.__ModuleLoader__.load({
               h('div', { style: { fontSize: 12, color: COLORS.muted, marginBottom: 8 } }, '粘贴任意 .genui.json 文本，即时验证四类 Schema 约束、禁用代码字段检查及无 eval 数学表达式语法。'),
               h('textarea', {
                 'aria-label': '待校验的 GenUI JSON',
+                className: 'genui-code',
                 rows: 6,
                 value: validateInput,
                 onChange: (event) => setValidateInput(event.target.value),
@@ -1897,24 +2626,24 @@ window.__ModuleLoader__.load({
                 style: {
                   width: '100%',
                   boxSizing: 'border-box',
-                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
                   fontSize: 12,
                   padding: 10,
-                  borderRadius: 8,
+                  borderRadius: 9,
                   border: `1px solid ${COLORS.border}`,
                   background: COLORS.bg,
                   color: COLORS.ink,
                   marginBottom: 8,
                 },
               }),
-              h('button', { type: 'button', style: btnStyle(COLORS, 'primary', false), onClick: handleValidateManual }, '运行 Schema 校验'),
+              h('button', { type: 'button', className: btnClass('primary'), style: btnStyle(COLORS, 'primary', false), onClick: handleValidateManual }, '运行 Schema 校验'),
               validateReport
                 ? h('div', {
                   style: {
                     marginTop: 10,
                     padding: '10px 12px',
-                    borderRadius: 8,
+                    borderRadius: 9,
                     background: validateReport.valid ? COLORS.okBg : COLORS.errBg,
+                    border: `1px solid ${validateReport.valid ? COLORS.okBorder : COLORS.errBorder}`,
                     color: validateReport.valid ? COLORS.ok : COLORS.err,
                     fontSize: 12.5,
                   },
@@ -1938,8 +2667,9 @@ window.__ModuleLoader__.load({
           ? h('div', {
             style: {
               border: `1px solid ${COLORS.border}`,
-              borderRadius: 11,
+              borderRadius: 'var(--dsw-radius-lg, 14px)',
               background: COLORS.surface,
+              boxShadow: COLORS.elevation,
               padding: 16,
             },
           },
@@ -1950,11 +2680,11 @@ window.__ModuleLoader__.load({
                 ...skills.map(skill =>
                   h('div', {
                     key: skill.name,
-                    style: { padding: 12, borderRadius: 9, border: `1px solid ${COLORS.border}`, background: COLORS.bg },
+                    style: { padding: 12, borderRadius: 'var(--dsw-radius-md, 10px)', border: `1px solid ${COLORS.border}`, background: COLORS.bg },
                   },
                     h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 } },
                       h('strong', { style: { fontSize: 13.5, color: COLORS.primary } }, skill.name),
-                      h('span', { style: { fontSize: 11, color: COLORS.muted, background: COLORS.surface, border: `1px solid ${COLORS.border}`, padding: '1px 6px', borderRadius: 999 } }, skill.provider || 'genui-bundled'),
+                      h('span', { style: { fontSize: 11, color: COLORS.muted, background: COLORS.surface, border: `1px solid ${COLORS.border}`, padding: '1px 7px', borderRadius: 999 } }, skill.provider || 'genui-bundled'),
                     ),
                     h('div', { style: { fontSize: 12.5, color: COLORS.ink, marginBottom: 4 } }, skill.description),
                     skill.whenToUse ? h('div', { style: { fontSize: 12, color: COLORS.muted } }, `适用时机：${skill.whenToUse}`) : null,
