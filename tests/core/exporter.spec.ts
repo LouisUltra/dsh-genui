@@ -125,4 +125,36 @@ describe('offline self-contained HTML handout compiler', () => {
     flipBtn!.click()
     expect(document.body.textContent).toContain('自评熟练度')
   })
+
+  it('preserves warm crimson dark/light theme, plotter yLabel, annotations, live crosshair readout, and quiz passingScore', () => {
+    const plotHtml = compileWidgetToHtml(loadExample('harmonic-oscillator.genui.json'))
+    expect(plotHtml).toContain('#9b1c31')
+    expect(plotHtml).toContain('@media (prefers-color-scheme: dark)')
+    expect(plotHtml).not.toContain('#0969da')
+
+    document.documentElement.innerHTML = plotHtml
+    new Function(document.querySelector('script:not([type="application/json"])')!.textContent ?? '')()
+    const svg = document.querySelector('svg')!
+    expect(svg.textContent).toContain('位移 x(t) (m)')
+    expect(svg.textContent).toContain('衰减参考点 t=5s')
+    expect(document.body.textContent).toContain('s⁻¹')
+
+    // Trigger crosshair readout in jsdom
+    const origRaf = window.requestAnimationFrame
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => { cb(0); return 1 }) as typeof window.requestAnimationFrame
+    svg.getBoundingClientRect = () => ({ left: 0, top: 0, right: 720, bottom: 340, width: 720, height: 340, x: 0, y: 0, toJSON: () => ({}) })
+    svg.dispatchEvent(new MouseEvent('mousemove', { clientX: 360, clientY: 170, bubbles: true }))
+    const readout = document.querySelector('[data-role="handout-readout"]')
+    expect(readout?.textContent).toContain('x =')
+    expect(readout?.textContent).toContain('阻尼位移 x(t)')
+    window.requestAnimationFrame = origRaf
+
+    // Quiz passingScore threshold badge
+    document.documentElement.innerHTML = compileWidgetToHtml(loadExample('linear-algebra-quiz.genui.json'))
+    new Function(document.querySelector('script:not([type="application/json"])')!.textContent ?? '')()
+    const submitBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent === '提交判分')
+    submitBtn!.click()
+    expect(document.body.textContent).toContain('未达标')
+    expect(document.body.textContent).toContain('及格线 65%')
+  })
 })

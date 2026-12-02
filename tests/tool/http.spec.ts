@@ -197,4 +197,22 @@ describe('GenUI HTTP panel routes (/api/genui/*)', () => {
     const missingExample = await callRoute('/api/genui/seed-example', { method: 'POST', body: JSON.stringify({ id: 'unknown-ex' }) })
     expect(missingExample.status).toBe(404)
   })
+
+  it('returns content-sensitive revision tokens on /api/genui/widget that change on external edits', async () => {
+    await callRoute('/api/genui/seed-example', { method: 'POST', body: JSON.stringify({ id: 'harmonic-oscillator' }) })
+    const p = 'genui-examples/harmonic-oscillator.genui.json'
+    const r1 = await callRoute(`/api/genui/widget?path=${encodeURIComponent(p)}`)
+    expect(r1.status).toBe(200)
+    expect(typeof r1.body.revision).toBe('string')
+    expect((r1.body.revision as string).length).toBeGreaterThan(8)
+
+    const raw = JSON.parse(await readFile(join(workspace, p), 'utf8')) as Record<string, unknown>
+    raw.title = '外部 Agent 修改后的实验台'
+    await writeFile(join(workspace, p), `${JSON.stringify(raw, null, 2)}\n`, 'utf8')
+
+    const r2 = await callRoute(`/api/genui/widget?path=${encodeURIComponent(p)}`)
+    expect(r2.status).toBe(200)
+    expect(r2.body.revision).not.toBe(r1.body.revision)
+    expect((r2.body.widget as { title: string }).title).toBe('外部 Agent 修改后的实验台')
+  })
 })

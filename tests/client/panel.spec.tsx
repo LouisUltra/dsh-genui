@@ -337,16 +337,20 @@ describe('GenUI 3-tab React panel interactions', () => {
     expect(screen.getByTestId('slider-val-gamma').textContent).toContain('0.2')
 
     const svg = container.querySelector('svg[role="img"]')!
-    vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+    const rectSpy = vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
       left: 0, top: 0, right: 640, bottom: 320, width: 640, height: 320, x: 0, y: 0, toJSON: () => ({}),
     })
-    fireEvent.mouseMove(svg, { clientX: 320, clientY: 160 })
-    expect(screen.getByTestId('plotter-crosshair')).toBeTruthy()
+    expect(screen.getByTestId('slider-val-gamma').textContent).toContain('s⁻¹')
+    fireEvent.pointerEnter(svg)
+    fireEvent.pointerMove(svg, { clientX: 280, clientY: 160 })
+    fireEvent.pointerMove(svg, { clientX: 320, clientY: 160 })
+    await waitFor(() => expect(screen.getByTestId('plotter-crosshair')).toBeTruthy())
+    expect(rectSpy.mock.calls.length).toBeLessThanOrEqual(2)
     const tooltip = screen.getByTestId('plotter-hover-tooltip')
     expect(tooltip.textContent).toContain('x =')
-    expect(tooltip.textContent).toContain('位移 x(t)')
+    expect(tooltip.textContent).toContain('阻尼位移 x(t)')
 
-    fireEvent.mouseLeave(svg)
+    fireEvent.pointerLeave(svg)
     expect(screen.queryByTestId('plotter-crosshair')).toBeNull()
     expect(screen.queryByTestId('plotter-hover-tooltip')).toBeNull()
   })
@@ -425,5 +429,90 @@ describe('GenUI 3-tab React panel interactions', () => {
 
     await waitFor(() => expect(screen.getByTestId('genui-status-pill').textContent).toContain('4/4'))
     expect(screen.getByText(/贝叶斯公式/)).toBeTruthy()
+  })
+
+  it('scopes flashcard keyboard shortcuts away from modifiers, external dialogs, and combobox controls', async () => {
+    installFetchMock()
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+
+    await waitFor(() => expect(screen.getByText('概率论核心定理速记卡组')).toBeTruthy())
+    fireEvent.click(screen.getByText('概率论核心定理速记卡组'))
+    await waitFor(() => expect(screen.getByText(/贝叶斯公式/)).toBeTruthy())
+
+    // Modifier combos must be ignored
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true })
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', metaKey: true })
+    fireEvent.keyDown(window, { key: ' ', code: 'Space', altKey: true })
+    expect(screen.queryByRole('button', { name: '掌握 (good)' })).toBeNull()
+
+    // External dialog must suppress flashcard shortcuts
+    const extDialog = document.createElement('div')
+    extDialog.setAttribute('role', 'dialog')
+    document.body.appendChild(extDialog)
+    fireEvent.keyDown(window, { key: ' ', code: 'Space' })
+    expect(screen.queryByRole('button', { name: '掌握 (good)' })).toBeNull()
+    document.body.removeChild(extDialog)
+
+    // Focus inside an external combobox must suppress shortcuts
+    const extCombo = document.createElement('div')
+    extCombo.setAttribute('role', 'combobox')
+    extCombo.setAttribute('tabindex', '0')
+    document.body.appendChild(extCombo)
+    extCombo.focus()
+    fireEvent.keyDown(extCombo, { key: ' ', code: 'Space' })
+    expect(screen.queryByRole('button', { name: '掌握 (good)' })).toBeNull()
+    document.body.removeChild(extCombo)
+  })
+
+  it('shows basename workspace labels, formats export size in KB, and reloads revised widget content on refresh', async () => {
+    let revCount = 1
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const parsed = new URL(String(input), 'http://127.0.0.1')
+      if (parsed.pathname === '/api/genui/workspaces') {
+        return new Response(JSON.stringify({
+          workspaces: [
+            { id: 'ws-a', path: '/private/tmp/demo-alpha' },
+            { id: 'ws-b', path: '/private/tmp/demo-beta' },
+          ],
+        }), { status: 200 })
+      }
+      if (parsed.pathname === '/api/genui/widgets') {
+        return new Response(JSON.stringify({
+          total: 1,
+          widgets: [{ path: 'harmonic-oscillator.genui.json', valid: true, id: 'harmonic-oscillator', kind: 'plotter', title: revCount === 1 ? '阻尼简谐振动参数实验台' : '阻尼振动（Agent 更新版）', itemCount: 3, sizeBytes: 1200, errorCount: 0 }],
+        }), { status: 200 })
+      }
+      if (parsed.pathname === '/api/genui/widget') {
+        const w = structuredClone(EXAMPLES.plotter) as Record<string, unknown>
+        if (revCount > 1) w.title = '阻尼振动（Agent 更新版）'
+        return new Response(JSON.stringify({ path: 'harmonic-oscillator.genui.json', valid: true, revision: `rev-${revCount}`, widget: w }), { status: 200 })
+      }
+      if (parsed.pathname === '/api/genui/export') {
+        return new Response(JSON.stringify({ source: 'harmonic-oscillator.genui.json', output: 'harmonic-oscillator.html', sizeBytes: 12345, selfContained: true, evalFree: true }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ examples: [], skills: [] }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+    await waitFor(() => expect(screen.getByLabelText('选择工作区')).toBeTruthy())
+
+    const selectEl = screen.getByLabelText('选择工作区') as HTMLSelectElement
+    const optionTexts = Array.from(selectEl.options).map(o => o.textContent)
+    expect(optionTexts).toContain('demo-alpha')
+    expect(optionTexts).toContain('demo-beta')
+    expect(optionTexts.join(' ')).not.toContain('/private/tmp/')
+
+    fireEvent.change(selectEl, { target: { value: 'ws-a' } })
+    await waitFor(() => expect(screen.getByRole('button', { name: '导出离线 HTML' })).toBeTruthy())
+
+    fireEvent.click(screen.getByRole('button', { name: '导出离线 HTML' }))
+    await waitFor(() => expect(screen.getByTestId('genui-status-pill').textContent).toContain('12.1 KB'))
+
+    revCount = 2
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await waitFor(() => expect(screen.getAllByText('阻尼振动（Agent 更新版）').length).toBeGreaterThan(0))
   })
 })

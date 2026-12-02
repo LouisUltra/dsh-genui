@@ -9,7 +9,8 @@
  *
  * @module @louisultra/dsh-genui/http
  */
-import { mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 import {
   compileWidgetToHtml,
@@ -152,8 +153,12 @@ export function registerHttp(ctx: HttpContext, connection: ConnectionLike | unde
       const display = relative(root, canonical).split(sep).join('/')
 
       let text: string
+      let revision = ''
       try {
-        text = await readFile(canonical, 'utf8')
+        const [content, info] = await Promise.all([readFile(canonical, 'utf8'), stat(canonical)])
+        text = content
+        const hash = createHash('sha256').update(content, 'utf8').digest('hex').slice(0, 10)
+        revision = `${Math.trunc(info.mtimeMs)}:${info.size}:${hash}`
       } catch {
         return json({ error: `未找到教具文件：${display}` }, 404)
       }
@@ -182,6 +187,7 @@ export function registerHttp(ctx: HttpContext, connection: ConnectionLike | unde
       return json({
         path: display,
         valid: true,
+        revision,
         widget: validated.widget,
         itemCount: widgetItemCount(validated.widget),
         progressSummary: summarizeWidgetProgress(validated.widget),
