@@ -98,7 +98,9 @@ function installFetchMock() {
           ? { kind: 'flashcards', attempts: 1, ratings: { c1: { rating: 'good', reviews: 1, streak: 1, nextIntervalDays: 1 } }, summary: { total: 4, reviewed: 1, mastered: 1, dueAgain: 0 } }
           : p.includes('quiz')
             ? { kind: 'quiz', attempts: 1, score: 7, maxScore: 7, percent: 100, passed: true, answers: b.answers ?? {}, results: { q1: true, q2: true, q3: true } }
-            : { kind: 'plotter', attempts: 1, sliderValues: b.sliderValues ?? {} },
+            : p.includes('cauchy') || typeof b.revealedCount === 'number'
+              ? { kind: 'walkthrough', attempts: 1, revealedCount: Number(b.revealedCount ?? 1), completedCheckpoints: Array.isArray(b.completedCheckpoints) ? b.completedCheckpoints : [] }
+              : { kind: 'plotter', attempts: 1, sliderValues: b.sliderValues ?? {} },
       })
       return new Response(JSON.stringify({ path: p, widget: updated, progressSummary: '已保存' }), { status: 200 })
     }

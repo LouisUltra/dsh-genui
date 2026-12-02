@@ -1272,12 +1272,6 @@ window.__ModuleLoader__.load({
       const [hintsOpen, setHintsOpen] = useState({})
       const [saving, setSaving] = useState(false)
 
-      useEffect(() => {
-        setAnswers(widget.progress && widget.progress.answers ? Object.assign({}, widget.progress.answers) : {})
-        setSubmitted(Boolean(widget.progress && widget.progress.attempts > 0))
-        setHintsOpen({})
-      }, [widget.id])
-
       const questions = widget.questions || []
       const answeredCount = questions.filter(q => {
         const a = answers[q.id]
@@ -1537,21 +1531,14 @@ window.__ModuleLoader__.load({
       const COLORS = useContext(ThemeContext)
       const widget = props.widget
       const steps = widget.steps || []
-      const [revealed, setRevealed] = useState(() => Math.min(steps.length, Math.max(1, (widget.progress && widget.progress.revealedCount) || 1)))
+      const [revealedRaw, setRevealed] = useState(() => Math.min(steps.length, Math.max(1, (widget.progress && widget.progress.revealedCount) || 1)))
+      const revealed = steps.length > 0 ? Math.min(steps.length, Math.max(1, revealedRaw)) : 0
       const [shownCheckpoints, setShownCheckpoints] = useState(() => {
         const init = {}
         const done = (widget.progress && widget.progress.completedCheckpoints) || []
         done.forEach(id => { init[id] = true })
         return init
       })
-
-      useEffect(() => {
-        setRevealed(Math.min(steps.length, Math.max(1, (widget.progress && widget.progress.revealedCount) || 1)))
-        const init = {}
-        const done = (widget.progress && widget.progress.completedCheckpoints) || []
-        done.forEach(id => { init[id] = true })
-        setShownCheckpoints(init)
-      }, [widget.id, steps.length])
 
       const persistStep = (nextRevealed, nextMap) => {
         const completedCheckpoints = Object.keys(nextMap).filter(k => nextMap[k])
@@ -1808,12 +1795,6 @@ window.__ModuleLoader__.load({
       const [flipped, setFlipped] = useState(false)
       const [showHint, setShowHint] = useState(false)
       const [saving, setSaving] = useState(false)
-
-      useEffect(() => {
-        setIndex(0)
-        setFlipped(false)
-        setShowHint(false)
-      }, [widget.id])
 
       const safeIdx = cards.length > 0 ? Math.min(index, cards.length - 1) : 0
       const card = cards[safeIdx]
@@ -2518,10 +2499,10 @@ window.__ModuleLoader__.load({
                       onClick: () => handleExportHtml(selectedPath),
                     }, exportingPath === selectedPath ? '导出中...' : '导出离线 HTML'),
                   ),
-                  activeWidget.kind === 'plotter' ? h(PlotterView, { key: activeWidget.id, widget: activeWidget, compact: isCompact, onSaveProgress: handleSaveProgress }) : null,
-                  activeWidget.kind === 'quiz' ? h(QuizView, { key: activeWidget.id, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
-                  activeWidget.kind === 'walkthrough' ? h(WalkthroughView, { key: activeWidget.id, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
-                  activeWidget.kind === 'flashcards' ? h(FlashcardsView, { key: activeWidget.id, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
+                  activeWidget.kind === 'plotter' ? h(PlotterView, { key: `${selectedPath}::${activeWidget.id}`, widget: activeWidget, compact: isCompact, onSaveProgress: handleSaveProgress }) : null,
+                  activeWidget.kind === 'quiz' ? h(QuizView, { key: `${selectedPath}::${activeWidget.id}`, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
+                  activeWidget.kind === 'walkthrough' ? h(WalkthroughView, { key: `${selectedPath}::${activeWidget.id}`, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
+                  activeWidget.kind === 'flashcards' ? h(FlashcardsView, { key: `${selectedPath}::${activeWidget.id}`, widget: activeWidget, onSaveProgress: handleSaveProgress }) : null,
                 )
                 : activeErrors.length > 0
                   ? h('div', { style: { padding: 12, borderRadius: 9, background: COLORS.errBg, color: COLORS.err, border: `1px solid ${COLORS.errBorder}` } },
