@@ -244,4 +244,55 @@ describe('GenUI 3-tab React panel interactions', () => {
     fireEvent.click(screen.getAllByRole('button', { name: '查看自检解答' })[0]!)
     expect(screen.getByText(/实内积满足对称性/)).toBeTruthy()
   })
+
+  it('adapts panel and SVG canvas colors reactively when host toggles dark mode', async () => {
+    installFetchMock()
+    document.documentElement.style.colorScheme = 'light'
+    const Panel = loadPanel()
+    const { container } = render(React.createElement(Panel))
+
+    await waitFor(() => expect(container.querySelector('[data-genui-theme="light"]')).not.toBeNull())
+    await waitFor(() => expect(container.querySelector('[data-curve-id="displacement"] path')).not.toBeNull())
+    expect(container.querySelector('[data-curve-id="displacement"] path')?.getAttribute('stroke')).toBe('#0072B2')
+
+    document.documentElement.style.colorScheme = 'dark'
+    await waitFor(() => expect(container.querySelector('[data-genui-theme="dark"]')).not.toBeNull())
+    expect(container.querySelector('[data-curve-id="displacement"] path')?.getAttribute('stroke')).toBe('#4ea8de')
+
+    document.documentElement.style.colorScheme = 'light'
+    await waitFor(() => expect(container.querySelector('[data-genui-theme="light"]')).not.toBeNull())
+  })
+
+  it('prompts for explicit workspace selection when multiple workspaces are open', async () => {
+    const fetchMock = vi.fn(async (input: unknown) => {
+      const parsed = new URL(String(input), 'http://127.0.0.1')
+      if (parsed.pathname === '/api/genui/workspaces') {
+        return new Response(JSON.stringify({
+          workspaces: [
+            { id: 'ws-a', path: '/tmp/ws-a' },
+            { id: 'ws-b', path: '/tmp/ws-b' },
+          ],
+        }), { status: 200 })
+      }
+      if (parsed.pathname === '/api/genui/widgets') {
+        expect(parsed.searchParams.get('workspace')).toBe('ws-b')
+        return new Response(JSON.stringify({
+          total: 1,
+          widgets: [{ path: 'linear-algebra-quiz.genui.json', valid: true, id: 'linear-algebra-quiz', kind: 'quiz', title: '特征值与正交矩阵概念自测', itemCount: 3, sizeBytes: 1400, errorCount: 0 }],
+        }), { status: 200 })
+      }
+      if (parsed.pathname === '/api/genui/widget') {
+        return new Response(JSON.stringify({ path: 'linear-algebra-quiz.genui.json', valid: true, widget: EXAMPLES.quiz }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ examples: [], skills: [] }), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const Panel = loadPanel()
+    render(React.createElement(Panel))
+    await waitFor(() => expect(screen.getByText(/当前已打开多个工作区/)).toBeTruthy())
+
+    fireEvent.change(screen.getByLabelText('选择工作区'), { target: { value: 'ws-b' } })
+    await waitFor(() => expect(screen.getByText('特征值与正交矩阵概念自测')).toBeTruthy())
+  })
 })
